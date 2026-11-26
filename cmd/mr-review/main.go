@@ -188,7 +188,7 @@ func run(args []string) int {
 }
 
 func runners(s *config.Settings) []runner.Runner {
-	return []runner.Runner{&runner.Claude{Bin: s.ClaudeBin}, &runner.Codex{Bin: s.CodexBin}, &runner.Cursor{Bin: "cursor-agent"}}
+	return []runner.Runner{&runner.Claude{Bin: s.ClaudeBin}, &runner.Codex{Bin: s.CodexBin}, &runner.Cursor{Bin: "cursor-agent"}, &runner.OpenCode{Bin: s.OpenCodeBin}}
 }
 
 func fail(format string, args ...any) int {
@@ -602,7 +602,7 @@ func short120(s string) string {
 
 func review(settings *config.Settings, args []string) int {
 	if len(args) == 0 {
-		return fail("usage: mr-review review <mr-url|id> [--kind quick|full|verify] [--runner claude|codex|cursor]")
+		return fail("usage: mr-review review <mr-url|id> [--kind quick|full|verify] [--runner claude|codex|cursor|opencode]")
 	}
 	kind, runnerName := db.KindReviewFull, ""
 	ref := args[0]

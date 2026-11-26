@@ -128,7 +128,7 @@ func New(settings *config.Settings, database *db.DB, gl gitlab.Client, runners [
 // RunnerInfos lists detected runners for the UI (default first).
 func (s *Service) RunnerInfos() []runner.Info {
 	var out []runner.Info
-	order := []string{s.Settings.DefaultRunner, "claude", "codex", "cursor"}
+	order := []string{s.Settings.DefaultRunner, "claude", "codex", "cursor", "opencode"}
 	seen := map[string]bool{}
 	for _, name := range order {
 		r, ok := s.Runners[name]
@@ -383,7 +383,7 @@ func (s *Service) pickRunner(selector string) (runner.Runner, string, error) {
 	r, ok := s.Runners[name]
 	if !ok {
 		if len(s.Runners) == 0 {
-			return nil, "", userErr("no coding agent found: install Claude Code (claude), Codex (codex) or Cursor CLI (cursor-agent)")
+			return nil, "", userErr("no coding agent found: install Claude Code (claude), Codex (codex), Cursor CLI (cursor-agent) or opencode")
 		}
 		return nil, "", userErr("runner %q is not available on this machine", name)
 	}
@@ -404,6 +404,8 @@ func (s *Service) ModelsFor(runnerName string) []string {
 		return s.Settings.ClaudeModels
 	case "codex":
 		return s.Settings.CodexModels
+	case "opencode":
+		return s.Settings.OpenCodeModels
 	}
 	return nil
 }
@@ -1067,6 +1069,8 @@ func (s *Service) ResumeCommand(run *db.Run) string {
 		bin = s.Settings.CodexBin
 	case "cursor":
 		bin = "cursor-agent"
+	case "opencode":
+		bin = s.Settings.OpenCodeBin
 	}
 	return terminal.ResumeCommand(run.Runner, bin, run.SessionID, sessionModel(run))
 }

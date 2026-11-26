@@ -147,9 +147,10 @@ func Run(s *config.Settings, version string, gl gitlab.Client, runners []rn.Runn
 			add(Check{name, OK, strings.TrimSpace(path + "  " + version), ""})
 		} else {
 			hint := map[string]string{
-				"claude": "Install Claude Code (https://docs.claude.com/en/docs/claude-code) and run `claude` once to log in, or set CLAUDE_BIN in .env.",
-				"codex":  "Optional: install the Codex CLI (`npm i -g @openai/codex`) and run `codex login`.",
-				"cursor": "Optional: install the Cursor CLI agent (cursor-agent).",
+				"claude":   "Install Claude Code (https://docs.claude.com/en/docs/claude-code) and run `claude` once to log in, or set CLAUDE_BIN in .env.",
+				"codex":    "Optional: install the Codex CLI (`npm i -g @openai/codex`) and run `codex login`.",
+				"cursor":   "Optional: install the Cursor CLI agent (cursor-agent).",
+				"opencode": "Optional: install opencode (https://opencode.ai) and configure a provider in ~/.config/opencode/opencode.json.",
 			}[r.Name()]
 			status := WARN
 			if r.Name() == "claude" && found == 0 {
@@ -159,7 +160,7 @@ func Run(s *config.Settings, version string, gl gitlab.Client, runners []rn.Runn
 		}
 	}
 	if found == 0 {
-		add(Check{"Agents", FAIL, "no coding agent available", "At least one of claude / codex / cursor-agent must be installed and logged in."})
+		add(Check{"Agents", FAIL, "no coding agent available", "At least one of claude / codex / cursor-agent / opencode must be installed and logged in."})
 	}
 
 	if path, version, ok := gl.Detect(); !ok {

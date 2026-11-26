@@ -111,7 +111,8 @@ var sessionIDRe = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 var modelRe = regexp.MustCompile(`^[A-Za-z0-9._:/\[\]-]{1,128}$`)
 
 // ResumeCommand is the interactive command that continues an agent session: `<bin> --resume <id>` for Claude
-// Code and Cursor, `<bin> resume <id>` for Codex. "" when the session id is unusable. A non-empty model keeps
+// Code and Cursor, `<bin> resume <id>` for Codex,
+// `<bin> --session <id>` for opencode. "" when the session id is unusable. A non-empty model keeps
 // the session on the model it ran with (`--model`, `-m` for Codex) instead of the CLI's own default; an
 // unusable model name is dropped.
 func ResumeCommand(runnerName, bin, sessionID, model string) string {
@@ -132,6 +133,11 @@ func ResumeCommand(runnerName, bin, sessionID, model string) string {
 			return bin + " resume " + sessionID + " -m " + model
 		}
 		return bin + " resume " + sessionID
+	case "opencode":
+		if model != "" {
+			return bin + " --session " + sessionID + " --model " + model
+		}
+		return bin + " --session " + sessionID
 	default:
 		if model != "" {
 			return bin + " --resume " + sessionID + " --model " + model

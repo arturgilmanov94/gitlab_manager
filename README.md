@@ -182,7 +182,7 @@ Draft), метку «новые коммиты», когда MR ушёл впе�
   агентов по их локальным учётным данным (`~/.claude/.credentials.json`, `~/.codex/auth.json`), ничего не
   сохраняется и не обновляется dashboard'ом; период опроса `USAGE_POLL_MIN` (0 = выключить).
   Рядом с выбором агента — выбор **модели**: «авто» (модель самого агента по его настройкам) или одна из
-  `CLAUDE_MODELS` / `CODEX_MODELS` (например, Fable и Opus для Claude; последние модели Codex). Выбор запоминается
+  `CLAUDE_MODELS` / `CODEX_MODELS` / `OPENCODE_MODELS` (например, Fable и Opus для Claude; последние модели Codex). Выбор запоминается
   в браузере отдельно для каждого агента, передаётся как `--model` / `-m`, показывается в шапке сессии и
   сохраняется при «Повторить» и продолжении сессии.
 - Пока dashboard запущен, он сам синхронизирует MR и задачи с GitLab каждые `GITLAB_AUTO_SYNC_SEC` секунд (60 по
@@ -271,7 +271,8 @@ Draft), метку «новые коммиты», когда MR ушёл впе�
 | `HOST`, `PORT`, `OPEN_BROWSER` | `127.0.0.1`, `8765`, `1` | Сервер и автозапуск браузера при запуске без аргументов |
 | `DATABASE_PATH`, `LOG_DIR`, `RUNTIME_DIR`, `WORKTREE_DIR` | `./data/reviews.sqlite`, `./logs`, `./runtime`, `./runtime/worktrees` | Где хранить данные |
 | `SKILL_REVIEW_FULL`, `SKILL_REVIEW_QUICK`, `SKILL_REVIEW_VERIFY`, `SKILL_FIX_COMMENTS`, `SKILL_PLAN`, `SKILL_IMPLEMENT` | `mr-review`, `mr-review-quick`, `mr-review-verify`, `mr-fix-comments`, `task-plan`, `task-implement` | Имена агентов/команд/skills проекта на каждое действие ([docs/SKILLS.md](docs/SKILLS.md)); `REVIEW_SKILL` — старый алиас `SKILL_REVIEW_FULL` |
-| `CLAUDE_BIN`, `CODEX_BIN`, `DEFAULT_RUNNER` | `claude`, `codex`, `claude` | Агенты (Cursor ищется как `cursor-agent`) |
+| `CLAUDE_BIN`, `CODEX_BIN`, `OPENCODE_BIN`, `DEFAULT_RUNNER` | `claude`, `codex`, `opencode`, `claude` | Агенты (Cursor ищется как `cursor-agent`) |
+| `OPENCODE_MODELS` | `default` | Модели opencode в виде `provider/model` из `~/.config/opencode/opencode.json` (например `default,tn/tn-coder`); «авто» — модель из его конфига |
 | `CLAUDE_MAX_BUDGET_USD`, `RUN_TIMEOUT_SEC` | пусто, `1800` | Лимиты на запуск (бюджет Claude Code считает по API-прайсу, даже при подписке) |
 | `CLAUDE_EXTRA_ALLOWED_TOOLS` | пусто | Дополнительные инструменты для read-only запусков, например `Bash(php *)` |
 | `CLAUDE_PERMISSIONS`, `APPROVAL_TIMEOUT_SEC` | `auto`, `1800` | Режим прав (`auto` — классификатор + песочница; `manual` — правила проекта, остальное спрашивается; `strict` — фиксированные списки) и сколько ждать вашего ответа |

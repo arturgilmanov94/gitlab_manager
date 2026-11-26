@@ -101,6 +101,7 @@ func agentDirs() []string {
 		filepath.Join(home, ".node_modules", "bin"),
 		filepath.Join(home, ".asdf", "shims"),
 		filepath.Join(home, ".cargo", "bin"),
+		filepath.Join(home, ".opencode", "bin"), // the opencode install script puts it here
 	}
 	dirs = append(dirs, nodeVersionDirs(home)...)
 	return append(dirs, "/usr/local/bin", "/opt/homebrew/bin", "/snap/bin")
