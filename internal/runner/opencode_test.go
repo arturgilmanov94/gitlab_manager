@@ -106,3 +106,23 @@ func TestOpenCodeRunFake(t *testing.T) {
 		t.Fatalf("%+v", res)
 	}
 }
+
+func TestWithExtraEnv(t *testing.T) {
+	got := withExtraEnv([]string{"PATH=/bin", "TN_AI_KEY=from-shell"}, map[string]string{"TN_AI_KEY": "from-env-file", "OTHER": "x"})
+	if strings.Join(got, " ") != "PATH=/bin TN_AI_KEY=from-shell OTHER=x" {
+		t.Fatal(got)
+	}
+}
+
+// TestOpenCodeRunGetsEnvFileKey: a key that exists only in the dashboard's .env reaches opencode.
+func TestOpenCodeRunGetsEnvFileKey(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "opencode")
+	_ = os.WriteFile(bin, []byte("#!/bin/sh\ncat >/dev/null\n[ \"$MRR_TEST_KEY\" = secret ] || exit 4\necho '{\"type\":\"text\",\"sessionID\":\"s\",\"part\":{\"text\":\"ok\"}}'\n"), 0o755)
+	OpenCodeExtraEnv = func() map[string]string { return map[string]string{"MRR_TEST_KEY": "secret"} }
+	defer func() { OpenCodeExtraEnv = nil }()
+	res, err := (&OpenCode{Bin: bin}).Run(t.Context(), Request{Dir: dir, Prompt: "p", Mode: ModeEdit})
+	if err != nil || res.Text != "ok" {
+		t.Fatal(err, res)
+	}
+}

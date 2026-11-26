@@ -24,6 +24,31 @@ import (
 // rejects every ask, so the agent gets "permission rejected" instead of changing the tree. Edit runs use `build`.
 type OpenCode struct{ Bin string }
 
+// OpenCodeExtraEnv supplies variables the dashboard's own environment lacks — the dashboard's .env, read at every
+// run. opencode.json usually refers to the provider key as {env:NAME}, exported in ~/.bashrc; a dashboard started
+// from the dock or the application menu never reads ~/.bashrc, so the key has to come from .env. Set by main.
+var OpenCodeExtraEnv func() map[string]string
+
+// withExtraEnv adds the extra variables that env does not set already (the process environment wins).
+func withExtraEnv(env []string, extra map[string]string) []string {
+	have := map[string]bool{}
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		have[k] = true
+	}
+	keys := make([]string, 0, len(extra))
+	for k := range extra {
+		if k != "" && !have[k] {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		env = append(env, k+"="+extra[k])
+	}
+	return env
+}
+
 // Name is "opencode".
 func (o *OpenCode) Name() string { return "opencode" }
 
@@ -119,6 +144,9 @@ func (o *OpenCode) Run(ctx context.Context, req Request) (*Result, error) {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = req.Dir
 	env := agentEnv(os.Environ(), bin)
+	if OpenCodeExtraEnv != nil {
+		env = withExtraEnv(env, OpenCodeExtraEnv())
+	}
 	if req.Mode != ModeEdit {
 		env = append(withoutEnv(env, "OPENCODE_CONFIG_CONTENT"), "OPENCODE_CONFIG_CONTENT="+OpenCodeReadOnlyConfig())
 	}
@@ -149,6 +177,9 @@ func (o *OpenCode) Run(ctx context.Context, req Request) (*Result, error) {
 		return nil, ErrCancelled
 	}
 	if st.errMsg != "" {
+		if strings.Contains(strings.ToLower(st.errMsg), "api key") {
+			return nil, fmt.Errorf("opencode failed: %s (the dashboard does not read ~/.bashrc: put the key opencode.json refers to as {env:NAME} into the dashboard's .env)", st.errMsg)
+		}
 		return nil, fmt.Errorf("opencode failed: %s", st.errMsg)
 	}
 	if runErr != nil {

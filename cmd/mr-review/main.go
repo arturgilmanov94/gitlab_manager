@@ -188,6 +188,8 @@ func run(args []string) int {
 }
 
 func runners(s *config.Settings) []runner.Runner {
+	envFile := s.EnvFile()
+	runner.OpenCodeExtraEnv = func() map[string]string { return config.ParseEnvFile(envFile) }
 	return []runner.Runner{&runner.Claude{Bin: s.ClaudeBin}, &runner.Codex{Bin: s.CodexBin}, &runner.Cursor{Bin: "cursor-agent"}, &runner.OpenCode{Bin: s.OpenCodeBin}}
 }
 
