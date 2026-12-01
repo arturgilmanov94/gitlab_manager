@@ -29,7 +29,7 @@ func TestResumeCommand(t *testing.T) {
 	if got := ResumeCommand("codex", "codex", "thread_1", "gpt-5"); got != "codex resume thread_1 -m gpt-5" {
 		t.Fatal(got)
 	}
-	if got := ResumeCommand("opencode", "/home/me/.opencode/bin/opencode", "ses_1", "tn/tn-coder"); got != "/home/me/.opencode/bin/opencode --session ses_1 --model tn/tn-coder" {
+	if got := ResumeCommand("opencode", "/home/me/.opencode/bin/opencode", "ses_1", "tn/tn-coder"); got != "/home/me/.opencode/bin/opencode --session ses_1" {
 		t.Fatal(got)
 	}
 	if got := ResumeCommand("opencode", "opencode", "ses_1", ""); got != "opencode --session ses_1" {

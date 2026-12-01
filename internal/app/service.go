@@ -405,7 +405,15 @@ func (s *Service) ModelsFor(runnerName string) []string {
 	case "codex":
 		return s.Settings.CodexModels
 	case "opencode":
-		return s.Settings.OpenCodeModels
+		// OPENCODE_MODELS left at its default: offer what opencode itself has configured.
+		if list := s.Settings.OpenCodeModels; len(list) != 1 || !runner.IsDefaultModel(list[0]) {
+			return list
+		}
+		out := []string{"default"}
+		if lister, ok := s.Runners["opencode"].(interface{ Models() []string }); ok {
+			out = append(out, lister.Models()...)
+		}
+		return out
 	}
 	return nil
 }
@@ -2059,6 +2067,7 @@ func (s *Service) execute(ctx context.Context, runID int64) {
 				"cache_read_tokens": run.CacheReadTokens + u.CacheRead, "cache_write_tokens": run.CacheWriteTokens + u.CacheWrite})
 		},
 	}
+	req.ProjectRoot = s.Settings.ProjectRoot
 	// The mode is decided below per run kind; the permission callback reads it when the agent asks.
 	req.Permission = s.permissionFunc(runID, logln, func() runner.Mode { return req.Mode })
 	// Paths are shown relative to the directory the agent works in (a worktree path is long and the same everywhere).

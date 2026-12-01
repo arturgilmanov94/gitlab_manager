@@ -134,9 +134,7 @@ func ResumeCommand(runnerName, bin, sessionID, model string) string {
 		}
 		return bin + " resume " + sessionID
 	case "opencode":
-		if model != "" {
-			return bin + " --session " + sessionID + " --model " + model
-		}
+		// No --model: opencode 2.x has no such flag at the top level, and the session keeps its model.
 		return bin + " --session " + sessionID
 	default:
 		if model != "" {

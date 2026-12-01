@@ -59,6 +59,7 @@ type Request struct {
 	Prompt          string
 	Schema          []byte // JSON schema for the structured result; nil = plain text answer
 	Dir             string // cwd — the project root or a worktree
+	ProjectRoot     string // the project's main checkout (a worktree's git data lives there); may equal Dir
 	Model           string // "" or "default" = runner/project default
 	Agent           string // Claude agent name (kind=agent skills); ignored by other runners
 	ResumeSessionID string // continue a previous session (follow-up questions)

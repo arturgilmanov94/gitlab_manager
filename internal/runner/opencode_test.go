@@ -10,36 +10,96 @@ import (
 
 func TestOpenCodeArgs(t *testing.T) {
 	o := &OpenCode{Bin: "opencode"}
-	got := strings.Join(o.BuildArgs(Request{Dir: "/p", Mode: ModeReadOnly, Model: "default", SessionName: "review !1"}), " ")
+	v1 := openCodeCaps{Dir: true}
+	got := strings.Join(o.BuildArgs(Request{Dir: "/p", Mode: ModeReadOnly, Model: "default", SessionName: "review !1"}, v1), " ")
 	if got != "run --format json --dir /p --agent plan --title review !1" {
 		t.Fatal(got)
 	}
-	got = strings.Join(o.BuildArgs(Request{Dir: "/p", Mode: ModeEdit, Model: "tn/tn-coder", ResumeSessionID: "ses_1"}), " ")
+	got = strings.Join(o.BuildArgs(Request{Dir: "/p", Mode: ModeEdit, Model: "tn/tn-coder", ResumeSessionID: "ses_1"}, v1), " ")
 	if got != "run --format json --dir /p --agent build --model tn/tn-coder --session ses_1" {
+		t.Fatal(got)
+	}
+	// opencode 2.x: no --dir (the run works in the process's directory), a private server instead of the service.
+	v2 := parseOpenCodeCaps("FLAGS\n--session, -s string\n--model, -m string\nGLOBAL FLAGS\n--standalone   Run with a private server\n")
+	if v2.Dir || !v2.Standalone {
+		t.Fatalf("%+v", v2)
+	}
+	got = strings.Join(o.BuildArgs(Request{Dir: "/p", Mode: ModeReadOnly, Model: "tn/tn-coder", ResumeSessionID: "ses_1"}, v2), " ")
+	if got != "run --format json --standalone --agent plan --model tn/tn-coder --session ses_1" {
 		t.Fatal(got)
 	}
 }
 
-func TestOpenCodeReadOnlyConfig(t *testing.T) {
-	raw := OpenCodeReadOnlyConfig()
+func TestOpenCodeConfigReadOnly(t *testing.T) {
+	t.Setenv("HOME", "/home/me")
+	t.Setenv("XDG_DATA_HOME", "")
+	dir := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(dir, ".claude", "skills"), 0o755)
+	raw := OpenCodeConfig(Request{Dir: dir, ProjectRoot: "/home/me/proj", Mode: ModeReadOnly})
 	var cfg map[string]any
 	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
 		t.Fatal(err, raw)
 	}
-	// The catch-all must come first (opencode: the last matching rule wins) and writes must be denied after the allows.
-	if !strings.Contains(raw, `"bash":{"*":"ask",`) {
-		t.Fatal("catch-all ask must be the first bash rule: ", raw[:80])
+	global := raw[strings.LastIndex(raw, `"permission":{`):]
+	// The catch-all must come first (opencode: the last matching rule wins) and writes must be denied after every allow.
+	if !strings.Contains(global, `"bash":{"*":"ask",`) {
+		t.Fatal("catch-all ask must be the first bash rule")
 	}
-	if strings.Index(raw, `"git diff *":"allow"`) > strings.Index(raw, `"* > *":"deny"`) {
-		t.Fatal("deny rules must follow the allow rules")
+	bash := global[strings.Index(global, `"bash":{`):]
+	bash = bash[:strings.Index(bash, `"}`)]
+	if strings.LastIndex(bash, `:"allow"`) > strings.Index(bash, `"* > *":"deny"`) {
+		t.Fatal("no allow rule may follow the write denies")
 	}
-	for _, want := range []string{`"edit":"deny"`, `"sed -i*":"deny"`, `"*-delete*":"deny"`, `"rg *":"allow"`, `"git log *":"allow"`} {
+	// Anything under the home directory is denied, then the read-only commands are allowed again for the run's directories.
+	homeDeny := strings.Index(bash, `"*/home/me/*":"deny"`)
+	if homeDeny < strings.Index(bash, `"rg *":"allow"`) || homeDeny > strings.Index(bash, `"rg */home/me/proj*":"allow"`) ||
+		!strings.Contains(bash, `"git log *`+dir+`*":"allow"`) || !strings.Contains(bash, `"*~/*":"deny"`) {
+		t.Fatal("home fence is wrong: ", homeDeny)
+	}
+	for _, want := range []string{`"edit":"deny"`, `"sed -i*":"deny"`, `"*-delete*":"deny"`, `"git log *":"allow"`,
+		`"external_directory":{"*":"deny",`, `"/home/me/proj/*":"allow"`, `"/home/me/.local/share/opencode/*":"allow"`,
+		`"agent":{"plan":{"permission":{"edit":"deny"`, `"skills":{"paths":["` + dir + `/.claude/skills"]}`} {
 		if !strings.Contains(raw, want) {
-			t.Fatal("missing", want)
+			t.Fatal("missing ", want)
 		}
 	}
-	if strings.Contains(raw, `"git commit`) || strings.Contains(raw, `"rm `) {
-		t.Fatal("write commands must not be allowed")
+	for _, bad := range []string{`"git commit`, `"rm `, `2>&1`, `"/home/me/*":"allow"`, `.claude/*":"allow"`} {
+		if strings.Contains(raw, bad) {
+			t.Fatal("must not be there: ", bad)
+		}
+	}
+}
+
+func TestOpenCodeConfigEdit(t *testing.T) {
+	t.Setenv("HOME", "/home/me")
+	t.Setenv("XDG_DATA_HOME", "")
+	raw := OpenCodeConfig(Request{Dir: "/home/me/wt/x", ProjectRoot: "/home/me/proj", Mode: ModeEdit})
+	var cfg map[string]any
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		t.Fatal(err, raw)
+	}
+	want := `"bash":{"*/home/me/*":"deny","*~/*":"deny","*$HOME*":"deny","*${HOME}*":"deny","*/home/me/wt/x*":"allow","*/home/me/proj*":"allow","*/home/me/.local/share/opencode*":"allow"}`
+	if !strings.Contains(raw, want) {
+		t.Fatal(raw)
+	}
+	for _, bad := range []string{`"edit"`, `"agent"`, `"skills"`, `"*":"ask"`, `"*":"allow"`} {
+		if strings.Contains(raw, bad) {
+			t.Fatal("must not be there: ", bad)
+		}
+	}
+	if !strings.Contains(raw, `"external_directory":{"*":"deny","/home/me/wt/x":"allow","/home/me/wt/x/*":"allow"`) {
+		t.Fatal(raw)
+	}
+}
+
+func TestParseOpenCodeModels(t *testing.T) {
+	got := parseOpenCodeModels("opencode/big-pickle\nopencode/beam-free\ntn/tn-coder\n\nsome warning line\n")
+	if strings.Join(got, ",") != "tn/tn-coder" {
+		t.Fatal(got)
+	}
+	// Only the built-in catalogue: better than nothing.
+	if got := parseOpenCodeModels("opencode/big-pickle\nopencode/beam-free\n"); len(got) != 2 {
+		t.Fatal(got)
 	}
 }
 
@@ -90,13 +150,27 @@ func TestOpenCodeErrorEvent(t *testing.T) {
 	}
 }
 
-// TestOpenCodeRunFake runs a fake opencode that prints the event stream, checking the read-only config reaches it.
+// openCodeEventsV2 is a trimmed copy of a real stream of opencode 2.4: the shell tool and `path` instead of bash and `filePath`.
+const openCodeEventsV2 = `{"type":"tool_use","sessionID":"ses_v2","part":{"type":"tool","tool":"shell","state":{"status":"completed","input":{"command":"ls"}}}}
+{"type":"tool_use","sessionID":"ses_v2","part":{"type":"tool","tool":"read","state":{"status":"error","input":{"path":"/etc/hostname"},"error":"Permission denied: external_directory"}}}
+`
+
+func TestOpenCodeStreamV2(t *testing.T) {
+	var events []ToolEvent
+	st := &openCodeStream{req: Request{Event: func(ev ToolEvent) { events = append(events, ev) }}}
+	st.consume(strings.NewReader(openCodeEventsV2))
+	if len(events) != 2 || events[0].Tool != "Bash" || events[0].Command != "ls" || events[1].Tool != "Read" || events[1].Detail != "/etc/hostname" {
+		t.Fatalf("%+v", events)
+	}
+}
+
+// TestOpenCodeRunFake runs a fake opencode that prints the event stream, checking the fence reaches it.
 func TestOpenCodeRunFake(t *testing.T) {
 	dir := t.TempDir()
 	events := filepath.Join(dir, "events.jsonl")
 	_ = os.WriteFile(events, []byte(openCodeEvents), 0o600)
 	bin := filepath.Join(dir, "opencode")
-	script := "#!/bin/sh\ncat >/dev/null\ncase \"$OPENCODE_CONFIG_CONTENT\" in *'\"plan\"'*) ;; *) echo no-config >&2; exit 3;; esac\ncat " + events + "\n"
+	script := "#!/bin/sh\ncat >/dev/null\ncase \"$OPENCODE_CONFIG_CONTENT\" in *'\"plan\"'*external_directory*) ;; *) echo no-config >&2; exit 3;; esac\n[ \"$OPENCODE_DISABLE_CLAUDE_CODE_SKILLS\" = 1 ] || exit 5\ncat " + events + "\n"
 	_ = os.WriteFile(bin, []byte(script), 0o755)
 	res, err := (&OpenCode{Bin: bin}).Run(t.Context(), Request{Dir: dir, Prompt: "p", Mode: ModeReadOnly, Schema: []byte(`{"type":"object"}`)})
 	if err != nil {
