@@ -65,6 +65,8 @@ type pageBase struct {
 	Queue       app.QueueInfo
 	AutoSyncSec int
 	SyncError   string // last background sync error ("" = fine)
+	SyncedAt    string // when the background sync last ran, HH:MM:SS ("" = not yet)
+	SyncedOK    string // when it last went through without an error ("" = not since the start)
 	Offline     string // why GitLab does not answer ("" = reachable)
 	GitOffline  string // why git (fetch) does not answer while the API does ("" = fine)
 	// Projects (repositories): the header switcher. Project = the chosen one (0 = all); ProjectNames is set only in
@@ -390,7 +392,7 @@ func (s *Server) routes() {
 		if !at.IsZero() {
 			synced = at.UTC().Format(time.RFC3339)
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "version": s.svc.DataVersion(mrID), "synced_at": synced, "sync_error": syncErr, "queue": s.svc.Queue(), "waiting": len(s.waitingRuns())})
+		writeJSON(w, 200, map[string]any{"ok": true, "version": s.svc.DataVersion(mrID), "synced_at": synced, "sync_error": syncErr, "sync_chip": s.syncChip(), "queue": s.svc.Queue(), "waiting": len(s.waitingRuns())})
 	})
 	s.mux.HandleFunc("GET /api/findings/{id}/code", func(w http.ResponseWriter, r *http.Request) {
 		code, err := s.svc.FindingCode(pathID(r))
@@ -567,7 +569,7 @@ func (s *Server) base(r *http.Request, nav, title string) pageBase {
 	if termOK {
 		termWhy = ""
 	}
-	_, syncErr := s.svc.AutoSyncState()
+	sync := s.syncBase()
 	return pageBase{
 		Version:      s.version,
 		ProjectRoot:  s.svc.Settings.ProjectRoot,
@@ -586,10 +588,12 @@ func (s *Server) base(r *http.Request, nav, title string) pageBase {
 		AutoRefresh:  autoRefreshNav[nav],
 		DataVersion:  s.svc.DataVersion(0),
 		Queue:        s.svc.Queue(),
-		AutoSyncSec:  s.svc.Settings.AutoSyncSec,
-		SyncError:    syncErr,
-		Offline:      s.svc.GitLabOffline(),
-		GitOffline:   s.svc.GitOffline(),
+		AutoSyncSec:  sync.AutoSyncSec,
+		SyncError:    sync.SyncError,
+		SyncedAt:     sync.SyncedAt,
+		SyncedOK:     sync.SyncedOK,
+		Offline:      sync.Offline,
+		GitOffline:   sync.GitOffline,
 		Projects:     projects,
 		Project:      current,
 		ProjectNames: names,
@@ -599,6 +603,35 @@ func (s *Server) base(r *http.Request, nav, title string) pageBase {
 // autoRefreshNav lists the sections whose pages refresh themselves when GitLab data or run states change. Run pages
 // poll their own run instead.
 var autoRefreshNav = map[string]bool{"overview": true, "mrs": true, "issues": true, "history": true, "ci": true}
+
+// syncBase is the part of pageBase the header's sync chip is drawn from.
+func (s *Server) syncBase() pageBase {
+	clock := func(t time.Time) string {
+		if t.IsZero() {
+			return ""
+		}
+		return t.Local().Format("15:04:05")
+	}
+	at, syncErr := s.svc.AutoSyncState()
+	return pageBase{
+		AutoSyncSec: s.svc.Settings.AutoSyncSec,
+		SyncError:   syncErr,
+		SyncedAt:    clock(at),
+		SyncedOK:    clock(s.svc.LastGoodSync()),
+		Offline:     s.svc.GitLabOffline(),
+		GitOffline:  s.svc.GitOffline(),
+	}
+}
+
+// syncChip is the header's sync chip as HTML: open pages redraw it from /api/version, so an error that is over
+// does not stay on a page that had no reason to reload.
+func (s *Server) syncChip() string {
+	var buf bytes.Buffer
+	if err := s.pages["index"].ExecuteTemplate(&buf, "sync-chip", s.syncBase()); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(buf.String())
+}
 
 func (s *Server) render(w http.ResponseWriter, page string, data any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")

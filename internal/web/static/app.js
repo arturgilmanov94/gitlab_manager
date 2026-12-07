@@ -572,6 +572,7 @@
       if (!changed && !document.hidden) {
         try {
           const data = await (await fetch('/api/version' + query)).json();
+          drawSyncChip(data);
           if (data.version && data.version !== initial) changed = true;
         } catch (e) { /* server restarting */ }
       }
@@ -941,12 +942,22 @@ window.saveProject = async function (id, button) {
   if (data) flash('Сохранено', true);
 };
 
+// The header's sync chip follows the server: a sync error that is over must not stay on a page that did not reload.
+function drawSyncChip(data) {
+  const box = document.getElementById('sync-chip');
+  if (!box || typeof data.sync_chip !== 'string' || box.dataset.drawn === data.sync_chip) return;
+  if (box.matches(':hover')) return; // the tooltip is open: next tick
+  box.dataset.drawn = data.sync_chip;
+  box.innerHTML = data.sync_chip;
+}
+
 // Tab title «(N) …»: how many runs wait for you, kept current even in a background tab.
 (function waitingInTitle() {
   const base = document.title.replace(/^\(\d+\) /, '');
   const tick = async () => {
     try {
       const data = await (await fetch('/api/version')).json();
+      drawSyncChip(data);
       document.title = (data.waiting ? `(${data.waiting}) ` : '') + base;
     } catch (e) { /* server restarting */ }
     setTimeout(tick, 30000);

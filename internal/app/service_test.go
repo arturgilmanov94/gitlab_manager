@@ -1616,6 +1616,18 @@ func TestAutoSyncPullsMRs(t *testing.T) {
 	if _, msg := svc.AutoSyncState(); msg != "" {
 		t.Fatalf("sync error: %s", msg)
 	}
+	good := svc.LastGoodSync()
+	if good.IsZero() {
+		t.Fatal("a clean sync must be remembered as the last good one")
+	}
+	svc.stampSync("boom")
+	if _, msg := svc.AutoSyncState(); msg != "boom" || !svc.LastGoodSync().Equal(good) {
+		t.Fatal("a failed sync keeps the time of the last good one")
+	}
+	svc.stampSync("")
+	if _, msg := svc.AutoSyncState(); msg != "" || !svc.LastGoodSync().After(good) {
+		t.Fatal("the next clean sync clears the error")
+	}
 	if list, _ := svc.DB.ListMRs(); len(list) != 1 || list[0].IID != 42 {
 		t.Fatalf("synced %+v", list)
 	}

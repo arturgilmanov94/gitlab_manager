@@ -1596,6 +1596,13 @@ func TestTelegramSectionAndWaitingCount(t *testing.T) {
 	if !strings.Contains(body, `"waiting":0`) {
 		t.Fatal(body)
 	}
+	// The header's sync chip sits in a box an open page redraws from /api/version.
+	if !strings.Contains(body, `"sync_chip":`) {
+		t.Fatal(body)
+	}
+	if _, page := get(t, ts.URL+"/doctor"); !strings.Contains(page, `<span id="sync-chip">`) {
+		t.Fatal("sync chip box")
+	}
 }
 
 // Bookmarks, favourites and «На экран Домой» get PNG icons and a manifest; iOS finds its icon at the root.
