@@ -67,6 +67,8 @@ h3 { font-size: 12px; font-weight: 600; margin: 18px 0 8px; color: var(--fg-2); 
 .page-head .meta .sep::before { content: "·"; color: var(--muted); }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px 18px; margin-bottom: 16px; }
 .card.table-card { padding: 0; overflow: hidden; }
+/* an open ⋯ menu may be taller than a list of one or two rows: let it out of the card instead of cutting it */
+.card.table-card:has(details.menu[open]) { overflow: visible; }
 .card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
 .card-head h2 { margin: 0; }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
