@@ -274,7 +274,7 @@ Draft), метку «новые коммиты», когда MR ушёл впе�
 | `CLAUDE_BIN`, `CODEX_BIN`, `OPENCODE_BIN`, `DEFAULT_RUNNER` | `claude`, `codex`, `opencode`, `claude` | Агенты (Cursor ищется как `cursor-agent`) |
 | `OPENCODE_MODELS` | из `opencode models` | Модели opencode в виде `provider/model` (например `default,tn/tn-coder`); «авто» — модель из его конфига. Если не задано — «авто» и модели провайдеров из `~/.config/opencode/opencode.json`. Ключи, на которые `opencode.json` ссылается как `{env:ИМЯ}`, положите в `.env` — дашборд передаёт его переменные opencode (`~/.bashrc` при запуске из дока не читается). Запуски opencode огорожены каталогом MR и корнем проекта и не видят личных skills из `~/.claude` |
 | `CLAUDE_MAX_BUDGET_USD`, `RUN_TIMEOUT_SEC` | пусто, `1800` | Лимиты на запуск (бюджет Claude Code считает по API-прайсу, даже при подписке) |
-| `CLAUDE_EXTRA_ALLOWED_TOOLS` | пусто | Дополнительные инструменты для read-only запусков, например `Bash(php *)` |
+| `CLAUDE_EXTRA_ALLOWED_TOOLS` | пусто | Дополнительные инструменты для read-only запусков, например `Bash(php *)`. MCP-серверы в запуски не подключаются, пока здесь нет инструмента `mcp__*` |
 | `CLAUDE_PERMISSIONS`, `APPROVAL_TIMEOUT_SEC` | `auto`, `1800` | Режим прав (`auto` — классификатор + песочница; `manual` — правила проекта, остальное спрашивается; `strict` — фиксированные списки) и сколько ждать вашего ответа |
 | `PLANS_DIR` | `<проект>/.claude/plans` | Куда «Сохранить план в проект» пишет markdown |
 | `REPORT_LANGUAGE` | `ru` | Язык текстов агента в результатах (summary, замечания, планы); код, пути и сообщения коммитов не переводятся |

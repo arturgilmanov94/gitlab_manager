@@ -71,6 +71,9 @@ func (c *Claude) BuildArgs(req Request) []string {
 	if len(req.Schema) > 0 {
 		args = append(args, "--json-schema", compactJSON(req.Schema))
 	}
+	if !wantsMCP(req.ExtraTools) {
+		args = append(args, "--strict-mcp-config")
+	}
 	switch {
 	case req.Policy == PolicyStrict && req.Mode == ModeEdit:
 		args = append(args, "--permission-mode", "acceptEdits", "--disallowedTools")
@@ -108,6 +111,18 @@ func (c *Claude) BuildArgs(req Request) []string {
 		args = append(args, "--name", req.SessionName)
 	}
 	return args
+}
+
+// wantsMCP reports whether the configured extra tools name an MCP tool. Without one the run starts with
+// --strict-mcp-config: the user's MCP servers and connectors only add their instructions and tool lists to
+// the context of every run (about 6K tokens) and are never called.
+func wantsMCP(tools []string) bool {
+	for _, t := range tools {
+		if strings.HasPrefix(t, "mcp__") {
+			return true
+		}
+	}
+	return false
 }
 
 // permissionMode maps the sandboxed policies onto Claude Code's --permission-mode.

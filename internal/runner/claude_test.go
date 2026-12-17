@@ -35,6 +35,16 @@ func TestExtractStructured(t *testing.T) {
 	}
 }
 
+func TestBuildArgsSkipsMCPUnlessAnMCPToolIsAllowed(t *testing.T) {
+	c := &Claude{Bin: "claude"}
+	if !strings.Contains(strings.Join(c.BuildArgs(Request{ExtraTools: []string{"Bash(php *)"}}), " "), "--strict-mcp-config") {
+		t.Fatal("a run without MCP tools must not load MCP servers")
+	}
+	if strings.Contains(strings.Join(c.BuildArgs(Request{ExtraTools: []string{"mcp__stand__run"}}), " "), "--strict-mcp-config") {
+		t.Fatal("an allowed MCP tool needs its server")
+	}
+}
+
 func TestBuildArgsAutoPolicy(t *testing.T) {
 	c := &Claude{Bin: "claude"}
 	args := strings.Join(c.BuildArgs(Request{Schema: []byte(`{"type":"object"}`), Agent: "mr-review", Model: "opus", MaxBudgetUSD: "5",
