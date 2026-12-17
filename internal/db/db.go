@@ -1846,6 +1846,32 @@ func (r Run) SelectionOf() Selection {
 	return sel
 }
 
+// LastReviewOpenFindings returns the still-open findings of the latest finished review of an MR that ran before
+// the given run, with the SHA that review looked at ("" and nil when there was none).
+func (d *DB) LastReviewOpenFindings(mrID, beforeRunID int64) (string, []Finding, error) {
+	var id int64
+	var sha string
+	err := d.sql.QueryRow(`SELECT id, head_sha FROM runs WHERE mr_id = ? AND id < ? AND status = ? AND kind IN (?, ?, ?)
+		ORDER BY id DESC LIMIT 1`, mrID, beforeRunID, StatusDone, KindReviewFull, KindReviewVerify, KindReviewQuick).Scan(&id, &sha)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil, nil
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	all, err := d.ListFindings(id)
+	if err != nil {
+		return "", nil, err
+	}
+	var open []Finding
+	for _, f := range all {
+		if f.Status == "open" {
+			open = append(open, f)
+		}
+	}
+	return sha, open, nil
+}
+
 // RejectedFindings returns the findings of an MR the developer rejected (false_positive, ignored), newest first,
 // one per file+title: verify runs carry a rejected finding forward, so the same one appears in several runs.
 func (d *DB) RejectedFindings(mrID int64) ([]Finding, error) {

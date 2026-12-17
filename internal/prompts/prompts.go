@@ -273,6 +273,36 @@ type MR struct {
 	Context                   *MRContext        // prefetched by the dashboard (nil = the agent fetches everything itself)
 	Focus                     string            // what the developer asked this review to pay special attention to ("" = nothing)
 	Rejected                  []RejectedFinding // findings the developer rejected on this MR earlier (reviews only)
+	Carried                   []PrevFinding     // open findings of the previous review (a repeated full review only)
+	CarriedSHA                string            // the SHA that previous review looked at
+}
+
+// carriedBlock hands a repeated full review the findings the previous review left open: a review that starts
+// from scratch otherwise drops them silently or concludes the opposite without saying so.
+func carriedBlock(list []PrevFinding, sha string) string {
+	if len(list) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "\nFindings the previous review of this MR left OPEN (it looked at %s). They are neither confirmed nor "+
+		"dismissed: check each one against the code at the current head. Still valid: report it again as a finding with the "+
+		"severity you assess now. Fixed or wrong: name it in the summary with the reason in one line, never drop it silently. "+
+		"They do not narrow the review: do the full review as usual.\n", firstNonEmpty(sha, "an unknown SHA"))
+	for _, f := range list {
+		where := f.File
+		if f.Line != nil && *f.Line > 0 {
+			where = fmt.Sprintf("%s:%d", f.File, *f.Line)
+		}
+		fmt.Fprintf(&b, "  - [%s] %s at %s", f.Severity, f.Title, firstNonEmpty(where, "(general)"))
+		if d := strings.Join(strings.Fields(f.Description), " "); d != "" {
+			if r := []rune(d); len(r) > 400 {
+				d = string(r[:400]) + "…"
+			}
+			b.WriteString(": " + d)
+		}
+		b.WriteString("\n")
+	}
+	return b.String()
 }
 
 // RejectedFinding is an earlier finding the developer marked as a false positive or chose to ignore.
@@ -464,7 +494,7 @@ func focusBlock(focus string) string {
 
 // FullReview builds the full review prompt.
 func FullReview(mr MR, s *skill.Skill) string {
-	return SlashPrefix(s, mr.WebURL) + "Mode: FULL REVIEW\n\n" + mrBlock(mr) + "\n" + skillLine(s) + "\n\n" +
+	return SlashPrefix(s, mr.WebURL) + "Mode: FULL REVIEW\n\n" + mrBlock(mr) + carriedBlock(mr.Carried, mr.CarriedSHA) + "\n" + skillLine(s) + "\n\n" +
 		"Review the MR at the head SHA above. Report every real problem as a finding with a severity from CRITICAL/HIGH/MEDIUM/LOW/INFO. " +
 		"Include unresolved reviewer discussions with your assessment of whether the current head addresses them. " +
 		"Set `reviewed_sha` to the SHA you actually reviewed.\n" + summaryRule + readOnlyRules()

@@ -2107,6 +2107,11 @@ func (s *Service) execute(ctx context.Context, runID int64) {
 		case db.KindReviewQuick:
 			req.Prompt, req.Schema = prompts.QuickReview(pm, sk), prompts.ReviewSchema
 		case db.KindReviewFull:
+			// A repeated full review starts from scratch: hand it what the previous review left open.
+			if sha, open, _ := s.DB.LastReviewOpenFindings(mr.ID, runID); len(open) > 0 {
+				pm.Carried, pm.CarriedSHA = toPrev(open), shortID(sha)
+				logln(fmt.Sprintf("carrying %d open finding(s) of the previous review into the prompt", len(open)))
+			}
 			req.Prompt, req.Schema = prompts.FullReview(pm, sk), prompts.ReviewSchema
 		default:
 			var base *db.Run

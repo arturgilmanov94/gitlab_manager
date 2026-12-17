@@ -458,6 +458,35 @@ func TestVerifyOfColdSessionStartsFresh(t *testing.T) {
 	}
 }
 
+// A repeated full review is told what the previous review left open, so it cannot drop those findings silently.
+func TestRepeatedFullReviewGetsOpenFindingsOfThePreviousOne(t *testing.T) {
+	svc, _, fr := newService(t)
+	mr, err := svc.AddMR("!42")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fr.Outputs = []map[string]any{testutil.FullReviewOutput("sha-1"), testutil.FullReviewOutput("sha-1")}
+	first, err := svc.StartReview(mr.ID, db.KindReviewFull, "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testutil.WaitFor(t, func() bool { return status(svc, first) == db.StatusDone })
+	findings, _ := svc.DB.ListFindings(first)
+	if strings.Contains(fr.Requests[0].Prompt, "left OPEN") {
+		t.Fatalf("the first review has nothing to carry: %s", fr.Requests[0].Prompt)
+	}
+
+	second, err := svc.StartReview(mr.ID, db.KindReviewFull, "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testutil.WaitFor(t, func() bool { return status(svc, second) == db.StatusDone })
+	prompt := fr.Requests[1].Prompt
+	if !strings.Contains(prompt, "left OPEN") || !strings.Contains(prompt, findings[0].Title) {
+		t.Fatalf("the repeated review must see the open findings of the previous one: %s", prompt)
+	}
+}
+
 func TestVerifyNeedsBaseAndSingleActive(t *testing.T) {
 	svc, _, fr := newService(t)
 	mr, _ := svc.AddMR("!42")
