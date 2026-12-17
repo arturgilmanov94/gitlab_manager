@@ -2123,8 +2123,12 @@ func (s *Service) execute(ctx context.Context, runID int64) {
 						previous = append(previous, f)
 					}
 				}
-				// Continue the review's own agent session: it already holds the MR context (Phase C).
-				if base.SessionID != "" && base.Runner == run.Runner {
+				// Continue the review's own agent session: it already holds the MR context (Phase C). Only while its
+				// prompt cache is warm: resuming a cold session rewrites the whole context to the cache, which costs
+				// more than a fresh verify built from the previous SHA and findings in the prompt.
+				if base.SessionID != "" && base.Runner == run.Runner && !s.sessionWarm(base.SessionID) {
+					logln(fmt.Sprintf("agent session of run #%d has been idle for over %s: verifying in a fresh session", base.ID, resumeWarmWindow))
+				} else if base.SessionID != "" && base.Runner == run.Runner {
 					req.ResumeSessionID = base.SessionID
 					req.Agent = ""
 					if base.WorkDir != "" && base.WorkDir != req.Dir && dirExists(base.WorkDir) {
@@ -3009,6 +3013,25 @@ func (s *Service) prepareAsk(ctx context.Context, run *db.Run, req *runner.Reque
 		req.Timeout = askTimeout
 	}
 	return nil
+}
+
+// resumeWarmWindow is how long after its last run an agent session is still worth resuming automatically: a bit
+// under the one-hour prompt cache lifetime. A variable so that tests can shorten it.
+var resumeWarmWindow = 50 * time.Minute
+
+// sessionWarm reports whether the last run of the agent session ended within resumeWarmWindow.
+func (s *Service) sessionWarm(sessionID string) bool {
+	runs, _ := s.DB.ListRunsBySession(sessionID)
+	for _, r := range runs {
+		at := r.FinishedAt
+		if at == "" {
+			at = r.StartedAt
+		}
+		if t, err := time.Parse(time.RFC3339, at); err == nil && time.Since(t) < resumeWarmWindow {
+			return true
+		}
+	}
+	return false
 }
 
 // askTimeout bounds a follow-up question (the agent answers from what it already knows).

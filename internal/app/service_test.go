@@ -425,6 +425,39 @@ func TestAddSyncReviewVerify(t *testing.T) {
 	}
 }
 
+// A verify long after the review starts a fresh agent session: resuming a session whose prompt cache has expired
+// rewrites its whole context.
+func TestVerifyOfColdSessionStartsFresh(t *testing.T) {
+	window := resumeWarmWindow
+	resumeWarmWindow = 0
+	t.Cleanup(func() { resumeWarmWindow = window })
+
+	svc, gl, fr := newService(t)
+	mr, err := svc.AddMR("!42")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fr.Outputs = []map[string]any{testutil.FullReviewOutput("sha-1")}
+	runID, err := svc.StartReview(mr.ID, db.KindReviewFull, "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testutil.WaitFor(t, func() bool { return status(svc, runID) == db.StatusDone })
+	findings, _ := svc.DB.ListFindings(runID)
+
+	gl.MRs[42] = testutil.MRPayload(42, "sha-2")
+	fr.Outputs = []map[string]any{testutil.VerifyOutput(findings[0].ID, findings[1].ID, "sha-2")}
+	verifyID, err := svc.StartReview(mr.ID, db.KindReviewVerify, "claude", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testutil.WaitFor(t, func() bool { return status(svc, verifyID) == db.StatusDone })
+	req := fr.Requests[1]
+	if req.ResumeSessionID != "" || req.Agent == "" || !strings.Contains(req.Prompt, "Previously reviewed SHA: sha-1") {
+		t.Fatalf("verify of a cold session must start fresh with the previous findings in the prompt: %+v", req)
+	}
+}
+
 func TestVerifyNeedsBaseAndSingleActive(t *testing.T) {
 	svc, _, fr := newService(t)
 	mr, _ := svc.AddMR("!42")
