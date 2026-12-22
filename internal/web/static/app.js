@@ -305,16 +305,24 @@
     setTimeout(reload, 900);
   };
 
-  // «Отправить все»: every open finding not in GitLab yet, one after another, each with the text of its editor. Stops at
-  // the first failure and keeps the page (and the edits); a repeated click sends the rest.
-  window.postAllFindings = async function (button, draft) {
-    const areas = button.dataset.findings.split(',')
+  // «Отправить все» and «Отправить» of the picked ones: the findings not in GitLab yet, one after another, each with the
+  // text of its editor. Stops at the first failure and keeps the page (and the edits); a repeated click sends the rest.
+  window.postAllFindings = (button, draft) => sendFindings(button.dataset.findings.split(','), draft);
+  window.postSelected = function (draft) {
+    const ids = picks().findings;
+    if (!ids.length) { flash('Выберите замечания AI: треды уже в GitLab', false); return; }
+    // A finding the agent already fixed waits for the re-check, as in «Отправить все».
+    return sendFindings(ids.filter((id) => !document.querySelector(`input.pick[data-finding="${id}"][data-fixed]`)), draft, ids.length);
+  };
+  async function sendFindings(ids, draft, picked) {
+    const areas = ids
       .map((id) => document.querySelector(`textarea[data-post-finding="${id}"]`))
       .filter((area) => area && !area.dataset.sent);
-    if (!areas.length) { flash('Все замечания уже отправлены', false); return; }
+    if (!areas.length) { flash(picked ? 'Отправлять нечего: выбранные замечания уже в GitLab или исправлены агентом' : 'Все замечания уже отправлены', false); return; }
+    const skipped = picked > areas.length ? `\nПропущу уже отправленные и исправленные агентом: ${picked - areas.length}.` : '';
     if (areas.some((area) => !area.value.trim())) { flash('У одного из замечаний пустой текст комментария', false); return; }
-    if (!confirm(draft ? `Добавить черновиками в ваше ревью в GitLab замечаний: ${areas.length}?` : `Отправить в MR замечаний: ${areas.length}? Их увидят все участники.`)) return;
-    const buttons = Array.from(document.querySelectorAll('button[data-findings]'));
+    if (!confirm((draft ? `Добавить черновиками в ваше ревью в GitLab замечаний: ${areas.length}?` : `Отправить в MR замечаний: ${areas.length}? Их увидят все участники.`) + skipped)) return;
+    const buttons = Array.from(document.querySelectorAll('button[data-findings], #pick-bar button'));
     buttons.forEach(hold);
     let sent = 0;
     for (const area of areas) {
@@ -330,8 +338,9 @@
       sent++;
     }
     flash(draft ? `Черновиков добавлено: ${sent}. Опубликуйте ревью в GitLab` : `Отправлено замечаний: ${sent}`, true);
+    if (picked) clearPicks();
     setTimeout(reload, 900);
-  };
+  }
 
   // Threads: «Исследовать» with the developer's note; the suggested reply goes into the reply editor (not sent).
   window.investigateThread = function (mrID, threadID, button) {

@@ -1320,6 +1320,7 @@ func TestAllFindingsBar(t *testing.T) {
 		}
 	}
 	has(fmt.Sprintf("Скопировать все (%d)", n), true)
+	has(`onclick="postSelected()"`, true)
 	has(fmt.Sprintf("Отправить все в GitLab (%d)", n), true)
 	has("## 1. ["+findings[0].Severity+"] "+findings[0].Title, true)
 
