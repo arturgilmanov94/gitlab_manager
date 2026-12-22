@@ -147,6 +147,7 @@
 <section class="card">
   <div class="card-head"><h2>Результат ревью</h2><span class="verdict-{{.Run.Verdict}}">{{verdict .Run.Verdict}}</span></div>
   <div class="summary">{{md .Run.Summary .Blob .SHA}}</div>
+  {{template "findings-bar" (dict "Findings" .Findings "MR" .MR "SHA" .SHA "Send" false)}}
   {{template "findings" .}}
 </section>
 {{end}}

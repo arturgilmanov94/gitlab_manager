@@ -81,6 +81,9 @@ func New(svc *app.Service, version string, runners []runner.Runner) (*Server, er
 	s := &Server{svc: svc, version: version, runners: runners, pages: map[string]*template.Template{}, mux: http.NewServeMux(), started: time.Now()}
 	funcs := template.FuncMap{
 		"findingComment": app.FindingComment,
+		"openFindings":   app.OpenFindings,
+		"unsentFindings": app.UnsentFindings,
+		"findingsText":   app.FindingsText,
 		"draftNote":      app.IsDraftNote,
 		"threadVerdict":  threadVerdict,
 		"shortSHA": func(sha string) string {
@@ -423,7 +426,11 @@ func (s *Server) routes() {
 	})
 	s.mux.HandleFunc("POST /api/findings/{id}/gitlab", func(w http.ResponseWriter, r *http.Request) {
 		body := readBody(r)
-		res, err := s.svc.PostFinding(pathID(r), body["body"], body["draft"] == "1" || body["draft"] == "true")
+		send := s.svc.PostFinding
+		if body["only_open"] == "true" { // «Отправить все»
+			send = s.svc.PostOpenFinding
+		}
+		res, err := send(pathID(r), body["body"], body["draft"] == "1" || body["draft"] == "true")
 		if err != nil {
 			s.result(w, nil, err)
 			return

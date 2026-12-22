@@ -305,6 +305,34 @@
     setTimeout(reload, 900);
   };
 
+  // «Отправить все»: every open finding not in GitLab yet, one after another, each with the text of its editor. Stops at
+  // the first failure and keeps the page (and the edits); a repeated click sends the rest.
+  window.postAllFindings = async function (button, draft) {
+    const areas = button.dataset.findings.split(',')
+      .map((id) => document.querySelector(`textarea[data-post-finding="${id}"]`))
+      .filter((area) => area && !area.dataset.sent);
+    if (!areas.length) { flash('Все замечания уже отправлены', false); return; }
+    if (areas.some((area) => !area.value.trim())) { flash('У одного из замечаний пустой текст комментария', false); return; }
+    if (!confirm(draft ? `Добавить черновиками в ваше ревью в GitLab замечаний: ${areas.length}?` : `Отправить в MR замечаний: ${areas.length}? Их увидят все участники.`)) return;
+    const buttons = Array.from(document.querySelectorAll('button[data-findings]'));
+    buttons.forEach(hold);
+    let sent = 0;
+    for (const area of areas) {
+      flash(`Отправляю ${sent + 1} из ${areas.length}…`, true);
+      const data = await call('POST', `/api/findings/${area.dataset.postFinding}/gitlab`, { body: area.value, draft: !!draft, only_open: true }, null);
+      if (!data) {
+        const reason = document.getElementById('toast').textContent;
+        flash(`Отправлено ${sent} из ${areas.length}. Ошибка: ${reason}`, false);
+        buttons.forEach(release);
+        return;
+      }
+      area.dataset.sent = '1';
+      sent++;
+    }
+    flash(draft ? `Черновиков добавлено: ${sent}. Опубликуйте ревью в GitLab` : `Отправлено замечаний: ${sent}`, true);
+    setTimeout(reload, 900);
+  };
+
   // Threads: «Исследовать» with the developer's note; the suggested reply goes into the reply editor (not sent).
   window.investigateThread = function (mrID, threadID, button) {
     const area = document.querySelector(`textarea[data-investigate-thread="${threadID}"]`);
@@ -816,7 +844,16 @@
   };
 
   window.copyText = async function (text) {
-    try { await navigator.clipboard.writeText(text); flash('Скопировано', true); } catch (e) { flash('Не удалось скопировать', false); }
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
+      // No Clipboard API on plain http from another device (phone, LAN): the old way still works there.
+      const area = document.createElement('textarea');
+      area.value = text; area.style.position = 'fixed'; area.style.opacity = '0';
+      document.body.appendChild(area); area.select();
+      try { ok = document.execCommand('copy'); } catch (e2) { /* ignore */ }
+      area.remove();
+    }
+    flash(ok ? 'Скопировано' : 'Не удалось скопировать', ok);
   };
 
   // ---- tooltips (also for disabled controls wrapped in .disabled-wrap)

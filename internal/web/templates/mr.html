@@ -188,6 +188,7 @@
     <div>{{if .Stale}}<span class="badge badge-warning tip" data-tip="Результат относится к коммиту {{shortSHA .Latest.HeadSHA}}; с тех пор появились новые коммиты. Нажмите «Перепроверить только новое».">по коммиту {{shortSHA .Latest.HeadSHA}} · есть новые изменения{{with .Changes}}: {{.Commits}} коммитов, {{.Files}} файлов, <span class="text-success">+{{.Additions}}</span> <span class="text-danger">−{{.Deletions}}</span>{{end}}</span>{{else}}<span class="badge badge-success">актуально для HEAD {{shortSHA .Latest.HeadSHA}}</span>{{end}}</div>
   </div>
   <div class="summary"><span class="verdict-{{.Latest.Verdict}}">{{verdict .Latest.Verdict}}.</span> {{md .Latest.Summary .Blob .SHA}}</div>
+  {{template "findings-bar" (dict "Findings" .Findings "MR" .MR "SHA" .SHA "Send" (not .Closed))}}
   {{template "findings" .}}
   {{if .Threads.Open}}<p class="small muted">Открытые треды ревьюеров ({{len .Threads.Open}}) с оценкой AI — на вкладке <a href="#discussions">«Обсуждения»</a>; оттуда же их можно выбрать для исправления.</p>{{end}}
 </section>

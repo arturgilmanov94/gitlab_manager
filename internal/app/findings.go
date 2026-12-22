@@ -209,6 +209,70 @@ func findingWhere(f *db.Finding) string {
 	return "`" + f.File + "`"
 }
 
+// OpenFindings are the findings that still need work: open ones, without those an agent already fixed (they wait for
+// the re-check). «Скопировать все» takes these.
+func OpenFindings(findings []db.Finding) []db.Finding {
+	var out []db.Finding
+	for _, f := range findings {
+		if f.Status == "open" && f.CheckStatus != "fixed" {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// UnsentFindings are the open findings not posted to GitLab yet: what «Отправить все» sends.
+func UnsentFindings(findings []db.Finding) []db.Finding {
+	var out []db.Finding
+	for _, f := range OpenFindings(findings) {
+		if f.GitLabNoteURL == "" {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// PostOpenFinding is PostFinding for «Отправить все»: the page may be older than the developer's last decision (made
+// in another tab), so a finding that is no longer open is refused instead of posted.
+func (s *Service) PostOpenFinding(findingID int64, body string, draft bool) (*PostResult, error) {
+	f, _ := s.DB.GetFinding(findingID)
+	if f == nil {
+		return nil, userErr("finding #%d not found", findingID)
+	}
+	if len(OpenFindings([]db.Finding{*f})) == 0 {
+		return nil, userErr("замечание «%s» уже не открыто, обновите страницу", f.Title)
+	}
+	return s.PostFinding(findingID, body, draft)
+}
+
+// FindingsText is the open findings of a review as one markdown text to paste into an agent.
+func FindingsText(mr *db.MergeRequest, sha string, findings []db.Finding) string {
+	var b strings.Builder
+	b.WriteString("# Замечания ревью")
+	if mr != nil {
+		fmt.Fprintf(&b, " к MR !%d: %s\n\n%s\nВетка: `%s`", mr.IID, mr.Title, mr.WebURL, mr.SourceBranch)
+	}
+	if sha != "" {
+		fmt.Fprintf(&b, "\nПроверенный коммит: `%s`", sha)
+	}
+	for i, f := range OpenFindings(findings) {
+		fmt.Fprintf(&b, "\n\n## %d. [%s] %s", i+1, f.Severity, f.Title)
+		if where := findingWhere(&f); where != "" {
+			b.WriteString("\n\n" + where)
+		}
+		if d := strings.TrimSpace(f.Description); d != "" {
+			b.WriteString("\n\n" + d)
+		}
+		if sg := strings.TrimSpace(f.Suggestion); sg != "" {
+			b.WriteString("\n\n**Предложение:**\n" + sg)
+		}
+		if n := strings.TrimSpace(f.VerifyNote); n != "" {
+			b.WriteString("\n\n**Результат проверки:**\n" + n)
+		}
+	}
+	return b.String() + "\n"
+}
+
 func (s *Service) findingTarget(findingID int64) (*db.Finding, *db.Run, *db.MergeRequest, error) {
 	f, _ := s.DB.GetFinding(findingID)
 	if f == nil {

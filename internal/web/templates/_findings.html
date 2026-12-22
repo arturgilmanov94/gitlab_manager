@@ -1,3 +1,16 @@
+{{define "findings-bar"}}
+{{$open := openFindings .Findings}}
+{{if $open}}
+<div class="findings-bar">
+  <button class="btn btn-sm tip" data-tip="Все открытые замечания одним текстом в буфер обмена: файл и строка, описание, предложенный фикс. Ложные, игнорируемые и решённые не входят." data-text="{{findingsText .MR .SHA .Findings}}" onclick="copyText(this.dataset.text)">Скопировать все ({{len $open}})</button>
+  {{if .Send}}{{with unsentFindings $open}}
+  <button class="btn btn-sm tip" data-tip="Отправить комментариями в MR все открытые замечания, которых там ещё нет, с вашими правками текста. Ложные, игнорируемые, решённые и уже исправленные агентом не отправляются." data-findings="{{range $i, $f := .}}{{if $i}},{{end}}{{$f.ID}}{{end}}" onclick="postAllFindings(this)">Отправить все в GitLab ({{len .}})</button>
+  <button class="btn btn-sm tip" data-tip="То же, но черновиками в ваше ревью в GitLab: никто не увидит, пока вы не нажмёте «Submit review» в MR" data-findings="{{range $i, $f := .}}{{if $i}},{{end}}{{$f.ID}}{{end}}" onclick="postAllFindings(this, true)">Все черновиками</button>
+  {{end}}{{end}}
+</div>
+{{end}}
+{{end}}
+
 {{define "findings"}}
 {{$pick := $.Pickable}}
 {{$mrURL := ""}}{{if $.MR}}{{$mrURL = $.MR.WebURL}}{{end}}

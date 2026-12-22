@@ -1300,6 +1300,48 @@ func TestReviewFocusFindingsAndLiveRefresh(t *testing.T) {
 	}
 }
 
+// «Скопировать все» and «Отправить все» take the open findings: a dismissed one is left out, a sent one is not sent again.
+func TestAllFindingsBar(t *testing.T) {
+	ts, svc, fr := newServer(t)
+	postJSON(t, ts.URL+"/api/mrs", map[string]any{"url": "!42"})
+	fr.Outputs = []map[string]any{testutil.FullReviewOutput("sha-1")}
+	postJSON(t, ts.URL+"/api/mrs/1/runs", map[string]any{"kind": "full"})
+	testutil.WaitFor(t, func() bool { r, _ := svc.DB.GetRun(1); return r != nil && r.Status == db.StatusDone })
+	findings, _ := svc.DB.ListFindings(1)
+	n := len(findings)
+	if n < 2 {
+		t.Fatalf("need two findings, got %d", n)
+	}
+	page := func() string { _, body := get(t, ts.URL+"/-/mr/1"); return body }
+	has := func(want string, yes bool) {
+		t.Helper()
+		if strings.Contains(page(), want) != yes {
+			t.Fatalf("mr page: %q present must be %v", want, yes)
+		}
+	}
+	has(fmt.Sprintf("Скопировать все (%d)", n), true)
+	has(fmt.Sprintf("Отправить все в GitLab (%d)", n), true)
+	has("## 1. ["+findings[0].Severity+"] "+findings[0].Title, true)
+
+	postJSON(t, ts.URL+"/api/findings/1/status", map[string]any{"status": "ignored"})
+	has(fmt.Sprintf("Скопировать все (%d)", n-1), true)
+	has(fmt.Sprintf("Отправить все в GitLab (%d)", n-1), true)
+	has("] "+findings[0].Title, false)
+	if code, out := postJSON(t, ts.URL+"/api/findings/1/gitlab", map[string]any{"body": "x", "only_open": true}); code == 200 {
+		t.Fatalf("an ignored finding was sent with all: %v", out)
+	}
+	if code, out := postJSON(t, ts.URL+"/api/findings/2/gitlab", map[string]any{"body": "x", "only_open": true}); code != 200 {
+		t.Fatalf("%d %v", code, out)
+	}
+	has(fmt.Sprintf("Скопировать все (%d)", n-1), true)
+	has(fmt.Sprintf("Отправить все в GitLab (%d)", n-1), false)
+
+	_, run := get(t, ts.URL+"/-/review/1")
+	if !strings.Contains(run, "Скопировать все") || strings.Contains(run, "Отправить все в GitLab") {
+		t.Fatal("a session page offers the copy only")
+	}
+}
+
 func getJSON(t *testing.T, url string) (int, map[string]any) {
 	t.Helper()
 	code, body := get(t, url)

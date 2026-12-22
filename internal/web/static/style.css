@@ -504,6 +504,7 @@ pre.log .l-denied { color: var(--danger); } pre.log .l-init, pre.log .l-sep { co
 .code-snippet .cl.add { background: var(--success-soft); }
 .code-snippet .cl.target { background: var(--warning-soft); box-shadow: inset 3px 0 0 var(--warning); font-weight: 600; }
 .code-snippet .cl.add.target { background: #f3efc9; }
+.findings-bar { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
 .finding-actions { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin: 6px 0 2px; }
 .gl-post { display: inline-block; }
 .gl-post[open] { display: block; width: 100%; }
