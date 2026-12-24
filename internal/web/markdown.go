@@ -218,3 +218,8 @@ func renderNote(text, base, sha string) template.HTML {
 	}
 	return template.HTML(html)
 }
+
+// inlineText is a one-line text of an agent with `code` spans shown as code; everything else is escaped.
+func inlineText(text string) template.HTML {
+	return template.HTML(inlineCodeRe.ReplaceAllString(template.HTMLEscapeString(text), "<code>$1</code>"))
+}

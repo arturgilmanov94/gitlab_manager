@@ -291,6 +291,24 @@
   autosave('notes', 'notes-state', (box) => `/api/issues/${box.dataset.issue}/notes`, 'notes');
   const dirty = (id) => { const box = document.getElementById(id); return !!box && box.dataset.saved !== undefined && box.value.trim() !== (box.dataset.saved || '').trim(); };
   const focusDirty = () => dirty('review-focus') || dirty('notes');
+  // Something typed or picked in a form and not sent yet: a page that refreshes itself would throw it away.
+  const unsent = () => Array.from(document.querySelectorAll('form textarea, form input[type=text], .questions input[type=radio]'))
+    .some((el) => el.offsetParent && (el.type === 'radio' ? el.checked !== el.defaultChecked : el.value !== el.defaultValue));
+  let refreshBanner = null;
+  function showRefreshBanner(text) {
+    if (refreshBanner) return;
+    refreshBanner = document.createElement('button');
+    refreshBanner.className = 'refresh-banner';
+    refreshBanner.textContent = text;
+    refreshBanner.addEventListener('click', () => reload());
+    document.body.appendChild(refreshBanner);
+  }
+  // Reload by itself — unless there is unsent text: then a banner says that the page is out of date.
+  window.reloadUnlessTyping = function () {
+    if (!focusDirty() && !unsent()) { reload(); return true; }
+    showRefreshBanner('Состояние изменилось. Обновить страницу? Набранный текст пропадёт');
+    return false;
+  };
 
   // ---- findings: «Отправить в GitLab» with the edited text
   window.postFinding = async function (id, button, draft) {
@@ -361,7 +379,7 @@
     event.preventDefault();
     const f = event.target;
     const start = event.submitter && event.submitter.value === '1';
-    const data = await call('POST', '/api/issues/local', { project: f.project ? f.project.value : '', text: f.text.value, start: start ? '1' : '', runner: selectedRunner() }, event.submitter);
+    const data = await call('POST', '/api/issues/local', { project: f.project ? f.project.value : '', text: f.text.value, start: start ? '1' : '', skip_test: f.stand && !f.stand.checked ? '1' : '', runner: selectedRunner() }, event.submitter);
     if (data) { if (data.warning) flash(data.warning, false); go(data.redirect); }
     return false;
   };
@@ -609,23 +627,15 @@
     if (!body.dataset.autorefresh) return;
     const initial = body.dataset.version;
     const query = body.dataset.scope ? `?scope=${body.dataset.scope}&id=${body.dataset.scopeId}` : '';
-    let banner = null;
     const busyNow = () => {
       const el = document.activeElement;
       if (el && (el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || (el.tagName === 'INPUT' && el.type !== 'checkbox'))) return true;
       if (document.querySelector('details.menu[open], details.gl-post[open], .pick:checked, button.busy')) return true;
-      if (focusDirty()) return true;
+      if (focusDirty() || unsent()) return true;
       const sel = window.getSelection && window.getSelection();
       return !!(sel && String(sel).trim());
     };
-    const showBanner = () => {
-      if (banner) return;
-      banner = document.createElement('button');
-      banner.className = 'refresh-banner';
-      banner.textContent = 'Данные в GitLab обновились — обновить страницу';
-      banner.addEventListener('click', () => reload());
-      document.body.appendChild(banner);
-    };
+    const showBanner = () => showRefreshBanner('Данные обновились — обновить страницу');
     let changed = false;
     const tick = async () => {
       if (!changed && !document.hidden) {
@@ -943,6 +953,11 @@
   const formatTokens = (n) => n >= 1000000 ? (n / 1000000).toFixed(1).replace(/\.0$/, '') + 'M' : n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : String(n);
 
   // ---- poll active runs; reload when a status changes (finished, or the agent asks for a permission)
+  // Between two stages of a process there is no run to follow: look again shortly, the next one is about to start.
+  if (document.querySelector('[data-between-stages]')) {
+    const again = () => { if (document.hidden || !reloadUnlessTyping()) setTimeout(again, 4000); };
+    setTimeout(again, 3000);
+  }
   const active = Array.from(document.querySelectorAll('[data-run-status]')).filter((el) => /queued|running|waiting/.test(el.dataset.status));
   if (active.length) {
     const ids = Array.from(new Set(active.map((el) => el.dataset.runStatus)));
@@ -966,7 +981,10 @@
           if (ids.length === 1 && Array.isArray(data.timeline)) renderTimeline(data.timeline);
         } catch (error) { /* server restarting */ }
       }
-      if (changed) { reload(); return; }
+      if (changed) {
+        if (!reloadUnlessTyping()) setTimeout(tick, 4000); // goes on once the text is sent or cleared
+        return;
+      }
       if (logTail && ids.length === 1) {
         try {
           const text = await (await fetch(`/run/${ids[0]}/log`)).text();

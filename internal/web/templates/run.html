@@ -25,12 +25,12 @@
       {{else}}<span class="disabled-wrap tip" data-tip="{{.Base.TerminalWhy}}"><button class="btn" disabled>Продолжить в терминале</button></span>{{end}}
     {{end}}
     <a class="btn tip" data-tip="Команда, промпт, stderr и stdout агента — для диагностики." href="{{runPath .Run.Kind .Run.ID}}/log" target="_blank">Технический лог</a>
-    {{if .Issue}}<a class="btn btn-link ext tip" data-tip="Открыть задачу #{{.Issue.IID}} в GitLab (новая вкладка)." href="{{.Issue.WebURL}}" target="_blank" rel="noopener">Задача в GitLab</a>
+    {{if .Issue}}{{if not .Issue.Local}}<a class="btn btn-link ext tip" data-tip="Открыть задачу #{{.Issue.IID}} в GitLab (новая вкладка)." href="{{.Issue.WebURL}}" target="_blank" rel="noopener">Задача в GitLab</a>{{end}}
     {{else if .MR}}<a class="btn btn-link ext tip" data-tip="Открыть MR !{{.MR.IID}} в GitLab (новая вкладка)." href="{{.MR.WebURL}}" target="_blank" rel="noopener">MR в GitLab</a>{{end}}
     <details class="menu">
       <summary title="Ещё действия">⋯</summary>
       <div class="menu-items">
-        {{if .Issue}}<a class="item" href="{{issuePath .Issue.ID}}">Карточка задачи #{{.Issue.IID}}</a><button class="item" onclick="copyText('{{.Issue.WebURL}}')">Скопировать ссылку на задачу</button><div class="divider"></div>
+        {{if .Issue}}<a class="item" href="{{issuePath .Issue.ID}}">Карточка задачи #{{.Issue.IID}}</a>{{if not .Issue.Local}}<button class="item" onclick="copyText('{{.Issue.WebURL}}')">Скопировать ссылку на задачу</button>{{end}}<div class="divider"></div>
         {{else if .MR}}<a class="item" href="{{mrPath .MR.ID}}">Карточка MR !{{.MR.IID}}</a><button class="item" onclick="copyText('{{.MR.WebURL}}')">Скопировать ссылку на MR</button><div class="divider"></div>{{end}}
         {{if .Base.Terminal}}<button class="item tip" data-tip="{{kindTip "terminal-dir"}}" onclick="openTerminal('{{.Run.ID}}', false, this)">Открыть терминал в каталоге сессии</button>
         {{else}}<span class="item tip" aria-disabled="true" data-tip="{{.Base.TerminalWhy}}">Открыть терминал в каталоге сессии</span>{{end}}
@@ -228,7 +228,7 @@
 {{end}}
 
 {{if .Run.IsEdit}}
-<section class="card">
+{{if or .Report (not .Run.Active)}}<section class="card">
   <div class="card-head"><h2>Отчёт агента</h2></div>
   {{if .Report}}
     <div class="summary">{{md (index .Report "summary") .Blob .SHA}}</div>
@@ -254,8 +254,8 @@
     {{with index .Report "self_review"}}<h3>Self-review агента</h3>{{md . $.Blob $.SHA}}{{end}}
     {{with index .Report "unfixable"}}<h3>Нельзя исправить в MR</h3><table class="table compact"><tbody>{{range .}}<tr><td class="mono small nowrap">{{index . "job"}}</td><td>{{md (index . "reason") $.Blob $.SHA}}</td></tr>{{end}}</tbody></table>{{end}}
     {{with index .Report "todo"}}<h3>Требует вашего решения</h3><ul>{{range .}}<li>{{md . $.Blob $.SHA}}</li>{{end}}</ul>{{end}}
-  {{else if not .Run.Active}}<p class="muted">Отчёта нет.</p>{{end}}
-</section>
+  {{else}}<p class="muted">Отчёта нет.</p>{{end}}
+</section>{{end}}
 
 {{if .Worktree}}
 <section class="card" id="workspace">

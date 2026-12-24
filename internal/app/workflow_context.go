@@ -40,8 +40,11 @@ func (s *Service) workflowBrief(run *db.Run) string {
 	}
 	events, _ := s.DB.WorkflowEvents(wf.ID)
 	var added, answers strings.Builder
+	aside := ""
 	for _, e := range events {
 		switch {
+		case e.Kind == "aside":
+			aside = firstLine(e.Detail)
 		case e.Kind == "context" && e.Actor == "user":
 			fmt.Fprintf(&added, "- %s\n", e.Detail)
 		case e.Kind == "answer":
@@ -71,10 +74,13 @@ func (s *Service) workflowBrief(run *db.Run) string {
 			section(fmt.Sprintf("Plan (version %d) — implement it; where the code proves it wrong, adapt and report the difference in `plan_changes`", plans[0].Version), plans[0].Body)
 		}
 		s.fixBrief(wf, cause, section)
+		section("Report", "`summary` describes the whole solution as it now stands on the branch, for someone who reads only it (it becomes the MR description): "+
+			"not what this round changed and nothing about earlier runs. What this round did goes to `changes`, `decisions` and `results`.")
 	case db.StageReview:
 		if len(plans) > 0 {
 			section(fmt.Sprintf("Plan (version %d), with the criteria of done", plans[0].Version), plans[0].Body)
 		}
+		section("New files the implementation left without mentioning them: NOT in the branch. Usually by-products; report a finding if the change needs one of them", aside)
 		if run.Kind == db.KindReviewVerify {
 			section("What the implementing agent says about the earlier findings (claims, not facts: check them)", s.fixClaims(wf.ID))
 		}
@@ -271,26 +277,6 @@ func (s *Service) storeFixResults(run *db.Run, rep implementReport) {
 func selectionJSON(sel db.Selection) string {
 	raw, _ := json.Marshal(sel)
 	return string(raw)
-}
-
-// firstImplementation is the first finished implementation of the process a run belongs to (nil without a process).
-func (s *Service) firstImplementation(run *db.Run) *db.Run {
-	if run == nil || run.ID == 0 || run.WorkflowStepID == nil {
-		return nil
-	}
-	wf, _ := s.DB.WorkflowOfRun(run.ID)
-	if wf == nil {
-		return nil
-	}
-	steps, _ := s.DB.WorkflowSteps(wf.ID)
-	for _, st := range steps {
-		if st.Stage == db.StageImplement && st.RunID != 0 {
-			if first, _ := s.DB.GetRun(st.RunID); first != nil && first.Status == db.StatusDone && implementReportOf(first).Summary != "" {
-				return first
-			}
-		}
-	}
-	return nil
 }
 
 // noteAnswers keeps the developer's answers in the history of the process; answering resumes a paused one.

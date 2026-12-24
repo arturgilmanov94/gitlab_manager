@@ -3461,9 +3461,6 @@ func (s *Service) MRDraftFor(run *db.Run, issue *db.Issue) MRDraft {
 		SelfReview string   `json:"self_review"`
 	}
 	_ = json.Unmarshal([]byte(run.ResultJSON), &report)
-	if first := s.firstImplementation(run); first != nil { // a later round only tells about its fixes
-		report.Summary = implementReportOf(first).Summary
-	}
 	var b strings.Builder
 	if issue != nil && !issue.Local() {
 		fmt.Fprintf(&b, "Closes %s\n\n", issue.WebURL)

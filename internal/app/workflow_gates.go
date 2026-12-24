@@ -182,8 +182,14 @@ type implementReport struct {
 	Tests         string   `json:"tests"`
 	Todo          []string `json:"todo"`
 	CommitMessage string   `json:"commit_message"`
-	Decisions     []string `json:"decisions"`
-	PlanChanges   []struct {
+	Commits       []struct {
+		Paths []string `json:"paths"`
+	} `json:"commits"`
+	Changes []struct {
+		Path string `json:"path"`
+	} `json:"changes"`
+	Decisions   []string `json:"decisions"`
+	PlanChanges []struct {
 		Change string `json:"change"`
 		Reason string `json:"reason"`
 	} `json:"plan_changes"`
@@ -193,6 +199,27 @@ type implementReport struct {
 		Status    string `json:"status"`
 		Note      string `json:"note"`
 	} `json:"results"`
+}
+
+// named reports whether the report mentions a file, itself or its directory.
+func (r implementReport) named(file string) bool {
+	hit := func(p string) bool {
+		p = strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(p), "/"), "./")
+		return p != "" && (p == file || strings.HasPrefix(file, p+"/"))
+	}
+	for _, c := range r.Changes {
+		if hit(c.Path) {
+			return true
+		}
+	}
+	for _, c := range r.Commits {
+		for _, p := range c.Paths {
+			if hit(p) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func implementReportOf(run *db.Run) implementReport {
@@ -266,9 +293,8 @@ func (p taskPlan) body() string {
 	section("Шаги", list(p.Steps, number))
 	if len(p.Files) > 0 {
 		var t strings.Builder
-		t.WriteString("| Файл | Что меняется |\n|---|---|\n")
 		for _, f := range p.Files {
-			fmt.Fprintf(&t, "| `%s` | %s |\n", f.Path, strings.ReplaceAll(strings.Join(strings.Fields(f.Change), " "), "|", "\\|"))
+			fmt.Fprintf(&t, "- `%s`: %s\n", f.Path, strings.Join(strings.Fields(f.Change), " "))
 		}
 		section("Файлы", t.String())
 	}

@@ -118,3 +118,32 @@ func (m *Manager) IsAncestor(ctx context.Context, path, commit string) bool {
 	_, err := m.git(ctx, path, "merge-base", "--is-ancestor", commit, "HEAD")
 	return err == nil
 }
+
+// CommitTracked commits the changes of tracked files and those new files that wanted accepts; other new files stay
+// uncommitted. Nothing to commit is not an error.
+func (m *Manager) CommitTracked(ctx context.Context, path, message string, wanted func(name string) bool) error {
+	spec := m.linkedPathspec(path)
+	if _, err := m.git(ctx, path, append([]string{"add", "--update"}, spec...)...); err != nil {
+		return err
+	}
+	list, err := m.git(ctx, path, append([]string{"ls-files", "--others", "--exclude-standard", "-z"}, spec...)...)
+	if err != nil {
+		return err
+	}
+	var add []string
+	for _, name := range strings.Split(list, "\x00") {
+		if name != "" && wanted(name) {
+			add = append(add, ":(literal)"+name)
+		}
+	}
+	if len(add) > 0 {
+		if _, err := m.git(ctx, path, append([]string{"add", "--"}, add...)...); err != nil {
+			return err
+		}
+	}
+	if _, err := m.git(ctx, path, "diff", "--cached", "--quiet"); err == nil {
+		return nil
+	}
+	_, err = m.git(ctx, path, "commit", "--quiet", "-m", message)
+	return err
+}

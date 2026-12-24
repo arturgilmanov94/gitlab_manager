@@ -18,6 +18,9 @@ var IssueStages = []struct{ Key, Label string }{
 
 // StageLabel is the human label of a stage.
 func StageLabel(key string) string {
+	if key == "" { // not computed yet: nothing has happened with the task
+		key = IssueStages[0].Key
+	}
 	for _, s := range IssueStages {
 		if s.Key == key {
 			return s.Label

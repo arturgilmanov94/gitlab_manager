@@ -110,7 +110,11 @@ func (m *Manager) RemoveIf(ctx context.Context, path string, keep func() bool) (
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	_, err := m.git(ctx, m.Root, "worktree", "remove", "--force", path)
+	args := []string{"worktree", "remove", "--force", path}
+	if m.unfinished(path) {
+		args = []string{"worktree", "remove", "--force", "--force", path}
+	}
+	_, err := m.git(ctx, m.Root, args...)
 	_, _ = m.git(ctx, m.Root, "worktree", "prune")
 	if err != nil && !m.Exists(path) {
 		err = nil // already gone (deleted by hand): prune was all that was needed
@@ -131,6 +135,9 @@ func (m *Manager) PrepareDetached(ctx context.Context, name, branch, sha string,
 		return "", err
 	}
 	short := sha[:min(10, len(sha))]
+	if err := m.dropUnfinished(ctx, path, log); err != nil {
+		return "", err
+	}
 	if _, err := os.Stat(filepath.Join(path, ".git")); err == nil {
 		if head, err := m.git(ctx, path, "rev-parse", "HEAD"); err == nil && strings.TrimSpace(head) == sha {
 			log("reusing review worktree " + path + " at " + short)
@@ -265,6 +272,9 @@ func (m *Manager) Prepare(ctx context.Context, branch string, log func(string)) 
 	path := m.Path(branch)
 	defer m.lockPath(path)()
 	if err := os.MkdirAll(m.Dir, 0o755); err != nil {
+		return "", err
+	}
+	if err := m.dropUnfinished(ctx, path, log); err != nil {
 		return "", err
 	}
 	if _, err := os.Stat(filepath.Join(path, ".git")); err == nil {
@@ -505,7 +515,11 @@ func (m *Manager) Remove(ctx context.Context, path string) error {
 	defer m.lockPath(path)()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	_, err := m.git(ctx, m.Root, "worktree", "remove", "--force", path)
+	args := []string{"worktree", "remove", "--force", path}
+	if m.unfinished(path) {
+		args = []string{"worktree", "remove", "--force", "--force", path}
+	}
+	_, err := m.git(ctx, m.Root, args...)
 	_, _ = m.git(ctx, m.Root, "worktree", "prune")
 	return err
 }

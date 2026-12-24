@@ -299,7 +299,7 @@ func TestExportPlanWritesMarkdown(t *testing.T) {
 	}
 	data, _ := os.ReadFile(path)
 	text := string(data)
-	for _, want := range []string{"# group/sub/project#7 — Task 7", "Plan summary", "1. one", "2. two", "| `a.php` | x |", "be careful", "Оценка: S"} {
+	for _, want := range []string{"# group/sub/project#7 — Task 7", "Plan summary", "1. one", "2. two", "- `a.php`: x", "be careful", "Оценка: S"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("plan file missing %q:\n%s", want, text)
 		}

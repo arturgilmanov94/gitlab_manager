@@ -736,7 +736,10 @@ func TestWorkflowDeveloperStepsIn(t *testing.T) {
 	if err := svc.ReworkTask(id, "add a header row"); err != nil {
 		t.Fatal(err)
 	}
-	waitState(t, svc, id, db.WorkflowDone)
+	v := waitState(t, svc, id, db.WorkflowDone)
+	if !strings.Contains(v.Summary, "Implemented, round 2") || !strings.Contains(v.Summary, "- add a header row") || !strings.Contains(v.Summary, "- Stream the rows") || strings.Contains(v.Summary, "- UTF-8") {
+		t.Fatalf("the summary tells what holds now: %s", v.Summary)
+	}
 	if tm.stages() != "plan implement review test implement review test" || !strings.Contains(tm.call(4).Prompt, "add a header row") || !strings.Contains(tm.call(5).Prompt, "add a header row") {
 		t.Fatalf("%s", tm.stages())
 	}
@@ -744,7 +747,7 @@ func TestWorkflowDeveloperStepsIn(t *testing.T) {
 	if err := svc.SavePlan(id, "## Шаги\n\n1. My own step"); err != nil {
 		t.Fatal(err)
 	}
-	v := waitState(t, svc, id, db.WorkflowDone)
+	v = waitState(t, svc, id, db.WorkflowDone)
 	if !strings.HasSuffix(tm.stages(), "test implement review test") || !strings.Contains(tm.call(7).Prompt, "My own step") || strings.Contains(tm.call(7).Prompt, "Stream the rows") {
 		t.Fatalf("%s", tm.stages())
 	}
@@ -876,6 +879,34 @@ func TestJudgeTest(t *testing.T) {
 		if got := JudgeTest(c.rep); got.Outcome != c.want {
 			t.Errorf("%s: %s, want %s (%v)", name, got.Outcome, c.want, got.Why)
 		}
+	}
+}
+
+// By-products of the implementation stay out of the branch: what the report names and changes of tracked files are
+// committed, other new files are kept with the task and named to the reviewer.
+func TestWorkflowSetsByProductsAside(t *testing.T) {
+	svc, _, tm := newTeam(t, nil)
+	id := localTask(t, svc)
+	good := tm.implemented(map[string]any{"commits": []any{map[string]any{"message": "feat: code", "paths": []any{"code.txt"}}}, "changes": []any{map[string]any{"path": "lib/", "description": "new"}}})
+	tm.on(db.StageImplement, func(ctx context.Context, req runner.Request) (map[string]any, error) {
+		for name, text := range map[string]string{"lib/new.txt": "wanted", "__pycache__/x.pyc": "junk", "CLAUDE.md": "changed\n"} {
+			_ = os.MkdirAll(filepath.Dir(filepath.Join(req.Dir, name)), 0o755)
+			_ = os.WriteFile(filepath.Join(req.Dir, name), []byte(text), 0o644)
+		}
+		return good(ctx, req)
+	})
+	start(t, svc, id, WorkflowOptions{})
+	v := waitState(t, svc, id, db.WorkflowDone)
+	path := svc.Worktrees.Path(v.Branch)
+	files := gitT(t, path, "diff", "--name-only", "origin/develop...HEAD")
+	if files != "CLAUDE.md\ncode.txt\nlib/new.txt" {
+		t.Fatalf("%s", files)
+	}
+	if raw, err := os.ReadFile(filepath.Join(svc.artifactsDir(v.ID, v.ImplementRun.ID), "files", "__pycache__", "x.pyc")); err != nil || string(raw) != "junk" {
+		t.Fatalf("%s %v", raw, err)
+	}
+	if !strings.Contains(tm.call(2).Prompt, "__pycache__/x.pyc") {
+		t.Fatal("the reviewer is told")
 	}
 }
 

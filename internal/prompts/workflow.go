@@ -106,5 +106,5 @@ func TaskVerify(issue Issue, b TaskBranch, s *skill.Skill, previousSHA string, p
 // Interrupted prefixes the prompt of a run that goes on after its predecessor was cut short (restart, stop, failure).
 func Interrupted() string {
 	return "CONTEXT: this is the SAME task you were working on in this session; the run was cut short before you returned the result. " +
-		"Check what is already done, continue from there and return the full structured result.\n\n"
+		"Check what is already done, continue from there and return the full structured result. The code and the context may have moved on meanwhile: the text below is current.\n\n"
 }

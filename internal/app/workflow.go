@@ -31,6 +31,9 @@ const (
 // retryDelays are the pauses before a failed stage is started again; after the last one the process stops. Tests shorten them.
 var retryDelays = []time.Duration{time.Minute, 5 * time.Minute}
 
+// approachTitle names the event with the approach a plan chose.
+const approachTitle = "Выбран подход"
+
 // Reasons a process is blocked for.
 const (
 	blockLimit      = "limit"      // too many returns to the implementation
@@ -917,7 +920,7 @@ func (s *Service) finishPlan(wf *db.Workflow, t db.Transition, run *db.Run) erro
 	}
 	t.Plan = &db.WorkflowPlan{Body: plan.body(), Author: "agent", Reason: reason, RunID: &run.ID}
 	if plan.Approach != "" {
-		t.Events = append(t.Events, db.WorkflowEvent{Kind: "decision", Actor: "agent", Stage: db.StagePlan, Title: "Выбран подход", Detail: plan.Approach, RunID: &run.ID})
+		t.Events = append(t.Events, db.WorkflowEvent{Kind: "decision", Actor: "agent", Stage: db.StagePlan, Title: approachTitle, Detail: plan.Approach, RunID: &run.ID})
 	}
 	for _, a := range plan.Assumptions {
 		t.Events = append(t.Events, db.WorkflowEvent{Kind: "decision", Actor: "agent", Stage: db.StagePlan, Title: "Допущение", Detail: a, RunID: &run.ID})
@@ -938,6 +941,23 @@ func (s *Service) finishImplement(ctx context.Context, wf *db.Workflow, t db.Tra
 		s.moveSet(wf, &t, db.StagePlan, "replan", why)
 		t.Set["replans"] = wf.Replans + 1
 		return s.DB.ApplyTransition(t)
+	}
+	// New files the report does not mention are by-products (caches, dumps): they are set aside, not committed. A report
+	// without any file says nothing about them, then everything is committed as before.
+	path := s.Worktrees.Path(wf.Branch)
+	if (len(rep.Commits) > 0 || len(rep.Changes) > 0) && s.Worktrees.Exists(path) && s.Worktrees.State(ctx, path).Dirty > 0 {
+		if err := s.Worktrees.CommitTracked(ctx, path, firstOf(strings.TrimSpace(rep.CommitMessage), s.commitMessage(wf)), rep.named); err != nil {
+			return s.failStep(wf, t, "не удалось закоммитить изменения агента: "+err.Error())
+		}
+		dest := s.artifactsDir(wf.ID, run.ID)
+		aside, _, err := s.Worktrees.MoveOutChanges(ctx, path, dest)
+		if err != nil {
+			return s.failStep(wf, t, "не удалось отложить лишние файлы: "+err.Error())
+		}
+		if len(aside) > 0 {
+			t.Events = append(t.Events, db.WorkflowEvent{Kind: "aside", Actor: "system", Stage: db.StageImplement, Title: "Файлы вне отчёта агента отложены, в ветку не вошли",
+				Detail: strings.Join(aside, ", ") + "\nсохранены в " + filepath.Join(dest, "files"), RunID: &run.ID})
+		}
 	}
 	head, err := s.committedHead(ctx, wf, rep.CommitMessage)
 	var user *UserError

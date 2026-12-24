@@ -181,6 +181,47 @@ func (s *Service) WorkflowBadges() map[int64]WorkflowBadge {
 	return out
 }
 
+// developerDecisions are the answers, requirements and choices of the developer, one line each.
+func developerDecisions(events []db.WorkflowEvent) []string {
+	var out []string
+	for _, e := range events {
+		switch {
+		case e.Kind == "answer":
+			out = append(out, e.Title+" — "+e.Detail)
+		case e.Kind == "context":
+			out = append(out, strings.Join(strings.Fields(e.Detail), " "))
+		default:
+			out = append(out, e.Title)
+		}
+	}
+	return out
+}
+
+// standingDecisions are the agents' decisions that still hold: the current approach and what was decided after the
+// developer last changed the requirements or the plan — earlier ones may contradict the change. events: newest first.
+func standingDecisions(events []db.WorkflowEvent) []string {
+	approach := ""
+	var out []string
+	told := map[string]bool{} // every round of the implementation reports its decisions again
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
+		switch {
+		case e.Actor == "user" && (e.Kind == "context" || e.Kind == "plan"):
+			out, told = nil, map[string]bool{}
+		case e.Kind != "decision" || e.Actor != "agent":
+		case e.Stage == db.StagePlan && e.Title == approachTitle:
+			approach = firstLine(e.Detail)
+		case !told[e.Detail]:
+			told[e.Detail] = true
+			out = append(out, strings.Join(strings.Fields(e.Detail), " "))
+		}
+	}
+	if approach != "" {
+		out = append([]string{approach}, out...)
+	}
+	return out
+}
+
 // workflowSummary is the final report of a process.
 func (s *Service) workflowSummary(ctx context.Context, wf *db.Workflow) string {
 	v := s.WorkflowView(wf.IssueID)
@@ -202,11 +243,7 @@ func (s *Service) workflowSummary(ctx context.Context, wf *db.Workflow) string {
 	var limits []string
 	if v.ImplementRun != nil {
 		rep := implementReportOf(v.ImplementRun)
-		first := rep
-		if run := s.firstImplementation(v.ImplementRun); run != nil {
-			first = implementReportOf(run)
-		}
-		section("Что сделано", first.Summary)
+		section("Что сделано", rep.Summary)
 		limits = append(limits, rep.Todo...)
 	}
 	var reqs []string
@@ -218,21 +255,10 @@ func (s *Service) workflowSummary(ctx context.Context, wf *db.Workflow) string {
 		reqs = append(reqs, mark+" "+r.Requirement)
 	}
 	section("Требования", lines(reqs))
-	var decisions, fixed []string
-	told := map[string]bool{} // every round of the implementation reports its decisions again
-	for i := len(v.Events) - 1; i >= 0; i-- {
-		switch e := v.Events[i]; {
-		case e.Kind == "answer":
-			decisions = append(decisions, e.Title+" — "+e.Detail+" (ваш ответ)")
-		case e.Kind == "decision" || e.Kind == "context" && e.Actor == "user":
-			if text := firstOf(firstLine(e.Detail), e.Title); !told[text] {
-				told[text] = true
-				decisions = append(decisions, text)
-			}
-		}
-	}
-	section("Решения", lines(decisions))
+	section("Ваши решения", lines(developerDecisions(v.Decisions)))
+	section("Решения агента", lines(standingDecisions(v.Events)))
 
+	var fixed []string
 	reviews, tests := 0, 0
 	seen := map[string]bool{}
 	for i := len(v.Steps) - 1; i >= 0; i-- {

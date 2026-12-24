@@ -1741,3 +1741,9 @@ func TestWorkflowPages(t *testing.T) {
 	}
 	testutil.WaitFor(t, func() bool { return svc.WorkflowView(1).ImplementRun != nil && len(svc.WorkflowView(1).Decisions) == 2 })
 }
+
+func TestInlineText(t *testing.T) {
+	if got := inlineText("`a<b>` & <script>x</script> ` alone"); got != "<code>a&lt;b&gt;</code> &amp; &lt;script&gt;x&lt;/script&gt; ` alone" {
+		t.Fatal(got)
+	}
+}

@@ -173,6 +173,7 @@ func New(svc *app.Service, version string, runners []runner.Runner) (*Server, er
 			return out
 		},
 		"pred":       func(n int) int { return n - 1 },
+		"inline":     inlineText,
 		"checkType":  checkType,
 		"causeLabel": app.CauseText,
 		"roleWords":  func(roles string) string { return strings.ReplaceAll(roles, ",", " ") },
@@ -472,7 +473,7 @@ func (s *Server) routes() {
 		out := map[string]any{"redirect": issuePath(issue.ID)}
 		if body["start"] == "1" {
 			// The task is there either way: a process that cannot start is told about, not lost with the text.
-			if _, err := s.svc.StartWorkflow(issue.ID, app.WorkflowOptions{Agent: body["runner"]}); err != nil {
+			if _, err := s.svc.StartWorkflow(issue.ID, app.WorkflowOptions{Agent: body["runner"], SkipTest: body["skip_test"] == "1"}); err != nil {
 				out["warning"] = "Задача создана, но процесс не запущен: " + err.Error()
 			}
 		}
@@ -1061,7 +1062,7 @@ func (s *Server) issues(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	s.render(w, "issues", map[string]any{"Base": s.base(r, "issues", "Задачи"), "Issues": openIssues(issues), "Flows": s.svc.WorkflowBadges()})
+	s.render(w, "issues", map[string]any{"Base": s.base(r, "issues", "Задачи"), "Issues": openIssues(issues), "Flows": s.svc.WorkflowBadges(), "HasStand": s.svc.HasStand()})
 }
 
 // apiWorkflow is every action of the developer on the process of a task.
