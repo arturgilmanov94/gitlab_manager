@@ -349,6 +349,7 @@ func serve(settings *config.Settings, openBrowser bool) int {
 	if n := svc.ResumeQueue(); n > 0 {
 		fmt.Printf("re-queued %d run(s) that were waiting for a free agent\n", n)
 	}
+	go svc.RunWorkflows(janitorCtx) // continues the task processes, those cut short by the restart included
 	if settings.AutoSyncSec > 0 {
 		go svc.RunAutoSync(janitorCtx, time.Duration(settings.AutoSyncSec)*time.Second)
 	}

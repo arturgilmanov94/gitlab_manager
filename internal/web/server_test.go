@@ -440,10 +440,10 @@ func TestIssuesPages(t *testing.T) {
 	if code, body := get(t, ts.URL+"/issues"); code != 200 || !strings.Contains(body, "Task 7") {
 		t.Fatalf("%d", code)
 	}
-	if code, body := get(t, ts.URL+"/issue/1"); code != 200 || !strings.Contains(body, "group/sub/project#7") || !strings.Contains(body, "Решить сразу") || !strings.Contains(body, `btn btn-primary tip" data-tip="`+kindTip("plan")+`" onclick="startRun('/api/issues/1/runs', 'plan'`) {
+	if code, body := get(t, ts.URL+"/issue/1"); code != 200 || !strings.Contains(body, "group/sub/project#7") || !strings.Contains(body, "Решить сразу") || !strings.Contains(body, `btn btn-primary tip" data-tip="`+kindTip("process")+`" onclick="startProcess('1', this)">Запустить процесс`) {
 		t.Fatalf("%d", code)
 	}
-	if _, body := get(t, ts.URL+"/issues"); !strings.Contains(body, "Решить сразу") || !strings.Contains(body, "Новая") {
+	if _, body := get(t, ts.URL+"/issues"); !strings.Contains(body, `onclick="startProcess('1', this)">Запустить<`) || !strings.Contains(body, "Новая") {
 		t.Fatal("issues list must show state and primary action")
 	}
 	fr.Outputs = []map[string]any{testutil.PlanOutput()}
@@ -459,7 +459,7 @@ func TestIssuesPages(t *testing.T) {
 	if code, body := get(t, ts.URL+runURL); code != 200 || !strings.Contains(body, "План решения") || !strings.Contains(body, "Plan summary") || !strings.Contains(body, "Реализовать этот план") {
 		t.Fatalf("plan page %d", code)
 	}
-	if _, body := get(t, ts.URL+"/issue/1"); !strings.Contains(body, "Есть план") || !strings.Contains(body, "Реализовать этот план") {
+	if _, body := get(t, ts.URL+"/issue/1"); !strings.Contains(body, "Есть план") || !strings.Contains(body, "Реализовать этот план") || !strings.Contains(body, "{plan_run: '1'})\">Запустить процесс по этому плану") {
 		t.Fatal("issue page must show planned state")
 	}
 	// Implement from the plan: the plan text must reach the agent's notes.
@@ -615,7 +615,7 @@ func TestOpenTerminal(t *testing.T) {
 	fr.Outputs = []map[string]any{testutil.FullReviewOutput("sha-1")}
 	postJSON(t, ts.URL+"/api/mrs/1/runs", map[string]any{"kind": "full"})
 	testutil.WaitFor(t, func() bool { r, _ := svc.DB.GetRun(1); return r != nil && r.Status == db.StatusDone })
-	want := "cd '" + settings.ProjectRoot + "' && claude --resume sess-1"
+	want := "cd '" + settings.ProjectRoot + "' && claude --resume sess-1 --model claude-opus-4-1"
 	if _, body := get(t, ts.URL+"/-/review/1"); !strings.Contains(body, "Продолжить в терминале") || !strings.Contains(body, "openTerminal('1', true, this)") || !strings.Contains(body, template.HTMLEscapeString(want)) {
 		t.Fatal("run page must offer the terminal and the copyable command")
 	}
@@ -875,7 +875,7 @@ func TestBugModeAndToMRPages(t *testing.T) {
 		t.Fatalf("%d %v", code, out)
 	}
 	testutil.WaitFor(t, func() bool { r, _ := svc.DB.GetRun(2); return r != nil && r.Status == db.StatusDone })
-	if r, _ := svc.DB.GetRun(2); !strings.Contains(r.Prompt, "Root cause:") || !strings.Contains(r.Prompt, "division by zero") || !strings.Contains(r.Prompt, "Do not run `git commit` yourself") {
+	if r, _ := svc.DB.GetRun(2); !strings.Contains(r.Prompt, "## Причина") || !strings.Contains(r.Prompt, "division by zero") || !strings.Contains(r.Prompt, "Do not run `git commit` yourself") {
 		t.Fatalf("bug analysis must be handed to the implementation: %s", r.Prompt)
 	}
 	_, body := get(t, ts.URL+"/-/task-implement/2")
@@ -1667,4 +1667,77 @@ func TestAppIcons(t *testing.T) {
 			t.Fatalf("%s: %d %s", p, resp.StatusCode, resp.Header.Get("Content-Type"))
 		}
 	}
+}
+
+// The process on the pages: one field creates a task and starts it, the card shows stages and the question with its
+// options, the answer goes through the same form fields the script reads, the finished task offers the push.
+func TestWorkflowPages(t *testing.T) {
+	ts, svc, fr := newServer(t)
+	fr.Reply = func(_ context.Context, req runner.Request) (map[string]any, error) {
+		switch {
+		case strings.Contains(req.Prompt, "Mode: PLAN"):
+			return map[string]any{"summary": "s", "steps": []any{}, "ask": []any{map[string]any{"question": "Which separator?", "options": []any{"semicolon", "comma"}, "why": "silent"}}}, nil
+		case strings.Contains(req.Prompt, "Mode: IMPLEMENT"):
+			_ = os.WriteFile(filepath.Join(req.Dir, "code.txt"), []byte("x"), 0o644)
+			return map[string]any{"summary": "Built it", "commit_message": "feat: export", "replan": ""}, nil
+		case strings.Contains(req.Prompt, "Mode: FULL REVIEW"):
+			return map[string]any{"summary": "ok", "verdict": "approve", "reviewed_sha": "", "findings": []any{map[string]any{"severity": "LOW", "title": "Naming", "file": "code.txt"}},
+				"requirements": []any{map[string]any{"requirement": "CSV downloads", "status": "met", "note": ""}}}, nil
+		}
+		return map[string]any{"summary": "Plan summary", "approach": "Stream it", "steps": []any{"one"}, "acceptance": []any{"CSV downloads"}}, nil // after the answer
+	}
+	code, out := postJSON(t, ts.URL+"/api/issues/local", map[string]any{"text": "Export to CSV\nonly for reports", "start": "1"})
+	if code != 200 || out["redirect"] != "/-/issue/1" || out["warning"] != nil {
+		t.Fatalf("%d %v", code, out)
+	}
+	state := func(want string) *app.WorkflowView {
+		t.Helper()
+		var v *app.WorkflowView
+		testutil.WaitFor(t, func() bool { v = svc.WorkflowView(1); return v != nil && v.State() == want })
+		return v
+	}
+	v := state("waiting")
+	q := v.Questions[0].ID
+	_, body := get(t, ts.URL+"/-/issue/1")
+	for _, want := range []string{"Export to CSV", "only for reports", `id="approval"`, "Which separator?", fmt.Sprintf(`name="opt_%d" value="semicolon"`, q), fmt.Sprintf(`name="free_%d"`, q), "ждёт вашего ответа", "Приостановить", "Ваших решений пока не потребовалось"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("task page: no %q", want)
+		}
+	}
+	if _, body := get(t, ts.URL+runPath(v.Run.Kind, v.Run.ID)); !strings.Contains(body, fmt.Sprintf(`name="opt_%d" value="comma"`, q)) {
+		t.Error("the session page has the same form")
+	}
+	if _, body := get(t, ts.URL+"/issues"); !strings.Contains(body, "Нужен ваш ответ") || !strings.Contains(body, "этап 1 из 4") || !strings.Contains(body, "Создать и запустить") {
+		t.Error("the list shows the stage and what is needed")
+	}
+	if code, _ := postJSON(t, ts.URL+fmt.Sprintf("/api/runs/%d/answers", v.Run.ID), map[string]any{fmt.Sprintf("answer_%d", q): "semicolon"}); code != 200 {
+		t.Fatal(code)
+	}
+	v = state("done")
+	_, body = get(t, ts.URL+"/-/issue/1")
+	for _, want := range []string{`id="summary"`, `id="ship"`, "Push и создать draft MR", "Built it", "<b class=\"prewrap\">semicolon</b>", "Naming", "CSV downloads", "Stream it", "Изменить план", "Отправить на доработку", "без проверки на стенде"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("finished task: no %q", want)
+		}
+	}
+	for _, st := range v.Steps { // every session of the process renders, a review without an MR included
+		run, _ := svc.DB.GetRun(st.RunID)
+		if code, body := get(t, ts.URL+runPath(run.Kind, run.ID)); code != 200 || !strings.Contains(body, "</html>") {
+			t.Errorf("run page of %s: %d …%s", st.Stage, code, body[max(0, len(body)-300):])
+		}
+	}
+	for path, want := range map[string]string{"/": "готово к MR", "/issues": "Push и MR", "/runs": "Export to CSV", "/workspaces": "task-1"} {
+		if _, body := get(t, ts.URL+path); !strings.Contains(body, want) || !strings.Contains(body, "</html>") {
+			t.Errorf("%s: no %q", path, want)
+		}
+	}
+	for _, bad := range []map[string]any{{"action": "resume"}, {"action": "rework", "text": " "}, {"action": "restart", "stage": "nope"}, {"action": "explode"}} {
+		if code, _ := postJSON(t, ts.URL+"/api/issues/1/workflow", bad); code != 400 {
+			t.Errorf("%v: %d", bad, code)
+		}
+	}
+	if code, out := postJSON(t, ts.URL+"/api/issues/1/workflow", map[string]any{"action": "rework", "text": "add a header"}); code != 200 {
+		t.Fatalf("%d %v", code, out)
+	}
+	testutil.WaitFor(t, func() bool { return svc.WorkflowView(1).ImplementRun != nil && len(svc.WorkflowView(1).Decisions) == 2 })
 }

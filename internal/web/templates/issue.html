@@ -3,7 +3,7 @@
   <div>
     <div class="crumbs"><a class="back tip" data-back href="/issues" data-tip="Назад к списку (Esc). Ведёт туда, откуда вы пришли: список задач с вашими фильтрами, сессии или обзор.">← Задачи</a> · {{.Issue.ProjectPath}}</div>
     <h1>{{if .Issue.Local}}<span class="ref">#{{.Issue.IID}}</span> <span class="badge tip" data-tip="Задача создана в dashboard, без issue в GitLab. Закрыть — стадия «Закрыта».">локальная</span>{{else}}<a class="ref" href="{{.Issue.WebURL}}" target="_blank" rel="noopener">#{{.Issue.IID}}</a>{{end}} {{.Issue.Title}}</h1>
-    <div class="meta"><span>{{.Issue.Author}}</span><span class="sep"></span><span>{{.Issue.State}}</span>{{if keyLabels .Issue.Labels}}<span class="sep"></span><span>{{template "labels" .Issue.Labels}}</span>{{end}}{{with otherLabels .Issue.Labels}}<span class="sep"></span><span>{{.}}</span>{{end}}<span class="sep"></span><span>GitLab обновлена {{when .Issue.GitLabUpdatedAt}}</span>
+    <div class="meta">{{if not .Issue.Local}}<span>{{.Issue.Author}}</span><span class="sep"></span><span>{{.Issue.State}}</span>{{end}}{{if keyLabels .Issue.Labels}}<span class="sep"></span><span>{{template "labels" .Issue.Labels}}</span>{{end}}{{with otherLabels .Issue.Labels}}<span class="sep"></span><span>{{.}}</span>{{end}}{{if not .Issue.Local}}<span class="sep"></span>{{end}}<span>{{if .Issue.Local}}изменена{{else}}GitLab обновлена{{end}} {{when .Issue.GitLabUpdatedAt}}</span>
       <span class="sep"></span><label class="stage-pick tip" data-tip="Стадия задачи. Считается сама по запускам и связанным MR; можно поставить вручную — тогда держится, пока не вернёте «авто».">стадия
         <select onchange="post('/api/issues/{{.Issue.ID}}/stage', {stage: this.value}, this).then(r => r && reload())">
           <option value="auto">{{if .Issue.StageManual}}авто{{else}}авто · {{stageLabel .Issue.Stage}}{{end}}</option>
@@ -11,49 +11,52 @@
         </select></label></div>
   </div>
   <div class="actions">
-    {{if and .Active (eq .Active.Status "waiting")}}
+    {{$flow := .Flow}}{{$fs := ""}}{{if $flow}}{{$fs = $flow.State}}{{end}}
+    {{if eq $fs "waiting" "running" "paused" "blocked"}}
+      {{if and (eq $fs "waiting") $flow.Questions}}<a class="btn btn-primary" href="#approval">Ответить агенту</a>
+      {{else if and (eq $fs "waiting") .Active}}<a class="btn btn-primary" href="{{runPath .Active.Kind .Active.ID}}#approval">Ответить агенту</a>{{end}}
+      {{if eq $fs "waiting" "running"}}<button class="btn tip" data-tip="Остановить агента и не начинать следующих этапов. Сессия и workspace сохраняются, «Продолжить» вернёт к тому же месту." onclick="processAction('{{.Issue.ID}}', 'pause', this)">Приостановить</button>
+      {{else}}<button class="btn btn-primary" onclick="processAction('{{.Issue.ID}}', 'resume', this)">Продолжить</button>{{end}}
+    {{else if and .Active (eq .Active.Status "waiting")}}
       <a class="btn btn-primary" href="{{runPath .Active.Kind .Active.ID}}#approval">Ответить агенту</a>
     {{else if .Active}}
       <a class="btn btn-primary" href="{{runPath .Active.Kind .Active.ID}}">Открыть сессию</a>
       <button class="btn btn-danger tip" data-tip="{{kindTip "stop"}}" onclick="post('/api/runs/{{.Active.ID}}/cancel', {}, this).then(() => setTimeout(reload, 800))">Остановить</button>
-    {{else if eq .State "failed"}}
-      <a class="btn" href="{{runPath .Failed.Kind .Failed.ID}}">Посмотреть ошибку</a>
-      <button class="btn btn-primary tip" data-tip="{{kindTip "retry"}}" onclick="post('/api/runs/{{.Failed.ID}}/retry', {}, this).then(r => r && go(r.redirect))">Повторить</button>
     {{else if or (eq .Issue.Stage "done") (eq .Issue.Stage "merged")}}
       <span class="badge badge-success">{{if eq .Issue.Stage "done"}}задача закрыта{{else}}MR влит{{end}}</span>
     {{else if and (eq .Issue.Stage "review") .OpenMR}}
       {{if .OpenMR.MRID}}<a class="btn btn-primary" href="{{mrPath .OpenMR.MRID}}">Открыть MR !{{.OpenMR.IID}}</a>{{else}}<a class="btn btn-primary ext" href="{{.OpenMR.WebURL}}" target="_blank" rel="noopener">Открыть MR !{{.OpenMR.IID}}</a>{{end}}
-    {{else if eq .State "ready"}}
-      <a class="btn btn-primary" href="{{runPath .Impl.Kind .Impl.ID}}">Подготовить MR</a>
-      <a class="btn" href="{{runPath .Impl.Kind .Impl.ID}}#workspace">Показать diff</a>
-      {{if or .StandSkill .StandTestSkill}}<a class="btn tip" data-tip="{{kindTip "stand-issue"}}" href="#stand">Проверить на стенде</a>{{end}}
-    {{else if eq .State "planned"}}
-      <button class="btn btn-primary tip" data-tip="{{kindTip "implement_plan"}}" onclick="startRun('/api/issues/{{.Issue.ID}}/runs', 'implement', this, {plan_run: '{{.Plan.ID}}', notes: document.getElementById('notes').value, branch: document.getElementById('branch').value})">{{if .PlanIsBug}}Исправить{{else}}Реализовать этот план{{end}}</button>
-      <a class="btn" href="{{runPath .Plan.Kind .Plan.ID}}">{{if .PlanIsBug}}Открыть разбор{{else}}Открыть план{{end}}</a>
-    {{else}}
-      <button class="btn btn-primary tip" data-tip="{{kindTip "plan"}}" onclick="startRun('/api/issues/{{.Issue.ID}}/runs', 'plan', this, {notes: document.getElementById('notes').value, mode: planMode()})">Исследовать</button>
-      <button class="btn tip" data-tip="{{kindTip "implement"}}" onclick="startRun('/api/issues/{{.Issue.ID}}/runs', 'implement', this, {notes: document.getElementById('notes').value, branch: document.getElementById('branch').value})">Решить сразу</button>
+    {{else if and (eq $fs "done") .Push}}
+      <a class="btn btn-primary" href="#ship">Push и draft MR</a>
+    {{else if ne $fs "done"}}
+      <button class="btn btn-primary tip" data-tip="{{kindTip "process"}}" onclick="startProcess('{{.Issue.ID}}', this{{if and (eq .State "planned") (not .Flow)}}, {plan_run: '{{.Plan.ID}}'}{{end}})">{{if .Flow}}Запустить новый процесс{{else if eq .State "planned"}}Запустить процесс по этому плану{{else}}Запустить процесс{{end}}</button>
     {{end}}
     {{if not .Issue.Local}}<a class="btn btn-link ext tip" data-tip="Открыть задачу #{{.Issue.IID}} в GitLab (новая вкладка)." href="{{.Issue.WebURL}}" target="_blank" rel="noopener">GitLab</a>{{end}}
     <details class="menu">
       <summary title="Ещё действия">⋯</summary>
       <div class="menu-items">
-        {{if not .Active}}
-          <button class="item tip" data-tip="{{kindTip "plan"}}" onclick="startRun('/api/issues/{{.Issue.ID}}/runs', 'plan', this, {notes: document.getElementById('notes').value, mode: planMode()})">Исследовать{{if .Plan}} заново{{end}}<span class="sub">без изменений кода</span></button>
-          <button class="item tip" data-tip="{{kindTip "implement"}}" onclick="startRun('/api/issues/{{.Issue.ID}}/runs', 'implement', this, {notes: document.getElementById('notes').value, branch: document.getElementById('branch').value})">Решить без плана<span class="sub">агент сам спланирует и реализует</span></button>
+        {{if and $flow (ne $fs "cancelled")}}
+          {{range $flow.Stages}}{{if ne .State "skipped"}}<button class="item" onclick="processAction('{{$.Issue.ID}}', 'restart', this, {stage: '{{.Key}}'}, 'Запустить этап «{{.Label}}» заново? Результаты этого и следующих этапов устареют.')">Заново: {{.Label}}</button>{{end}}{{end}}
           <div class="divider"></div>
+          {{if ne $fs "done"}}<button class="item danger" onclick="processAction('{{.Issue.ID}}', 'cancel', this, {}, 'Отменить процесс? Ветка, workspace и история останутся.')">Отменить процесс</button><div class="divider"></div>{{end}}
         {{end}}
         {{if not .Issue.Local}}<button class="item tip" data-tip="{{kindTip "refresh"}}" onclick="post('/api/issues/{{.Issue.ID}}/refresh', {}, this).then(r => r && reload())">Обновить из GitLab</button>{{end}}
         <a class="item" href="#history">История сессий</a>
         {{if not .Issue.Local}}<button class="item" onclick="copyText('{{.Issue.WebURL}}')">Скопировать ссылку на задачу</button>{{end}}
         <div class="divider"></div>
-        {{if .Active}}<button class="item danger tip" data-tip="{{kindTip "stop"}}" onclick="post('/api/runs/{{.Active.ID}}/cancel', {}, this).then(() => setTimeout(reload, 800))">Остановить</button>{{end}}
         <button class="item danger tip" data-tip="{{kindTip "remove"}}" onclick="confirm('Убрать задачу из dashboard? Ветки и workspace не удаляются.') && del('/api/issues/{{.Issue.ID}}', this).then(r => r && go('/issues'))">Убрать из dashboard</button>
       </div>
     </details>
   </div>
 </section>
 
+{{if .Flow}}
+{{template "wf-card" .}}
+{{if and .Flow.Waiting .Flow.Questions}}{{template "questions-form" (dict "RunID" .Flow.Run.ID "Questions" .Flow.Questions "Blob" .Blob "SHA" "")}}{{end}}
+{{template "wf-decisions" .Flow}}
+{{template "wf-results" .}}
+{{template "wf-steer" .}}
+{{else}}
 <section class="status-panel">
   <div class="status-block tone-{{if and .Active (eq .Active.Status "waiting")}}warning{{else if .Active}}info{{else if eq .State "failed"}}danger{{else if or (eq .State "ready") (eq .State "planned")}}success{{else}}neutral{{end}}">
     <div class="label">Состояние задачи</div>
@@ -74,16 +77,45 @@
     </div>
     {{if .Active}}{{template "run-facts" .Active}}{{else if and (eq .State "failed") .Failed}}{{template "run-facts" .Failed}}{{else if and (eq .State "ready") .Impl}}{{template "run-facts" .Impl}}{{else if and (eq .State "planned") .Plan}}{{template "run-facts" .Plan}}{{end}}
   </div>
-  <div class="status-block tone-neutral">
-    <div class="label">Агент для запусков</div>
-    <div class="value">{{template "runner-picker" .Base.Runners}}</div>
-    {{template "offline-note" .Base}}
-    {{template "context-picker" (dict "Sessions" .PlanSessions "Kinds" "plan" "More" (dict "Sessions" .ImplSessions "Kinds" "implement"))}}
-    <div class="detail">запуски стартуют из корня проекта с его правилами и skills · <a href="/doctor#skills">какие skills ожидаются</a></div>
-  </div>
 </section>
+{{end}}
 
-{{if .Active}}
+{{if not .FlowRuns}}
+<section class="card" id="launch">
+  {{$fold := and .Flow (ne .Flow.State "cancelled")}}{{if $fold}}<details class="section"><summary><h2 class="inline-h2">Указания агенту и отдельные этапы вручную</h2></summary>{{end}}
+  <div class="card-head"><h2>{{if $fold}}Указания{{else if .Flow}}Новый процесс{{else}}Как решать{{end}}</h2><span class="small muted">план → реализация → code review → стенд пойдут сами, вопросы агента появятся здесь</span></div>
+  <div class="field"><label>Агент</label><div>{{template "runner-picker" .Base.Runners}}{{template "offline-note" .Base}}</div></div>
+  <div class="field"><label for="notes">Что учесть</label><div style="flex:1"><textarea id="notes" rows="3" maxlength="8000" data-issue="{{.Issue.ID}}" data-saved="{{.Issue.AgentNotes}}" placeholder="Необязательно: как решать, что учесть, чего не трогать. Сохраняется у задачи само, его получает каждый этап.">{{.Issue.AgentNotes}}</textarea><div class="small muted focus-state" id="notes-state">{{if .Issue.AgentNotes}}сохранено{{end}}</div></div></div>
+  <div class="field"><label>Стенд</label><div>{{if or .StandSkill .StandTestSkill}}<label><input type="checkbox" id="with-stand" checked> проверить решение на стенде</label>{{else}}<span class="small muted">в проекте нет skill стенда, этап будет пропущен</span>{{end}}</div></div>
+  <details class="section"{{if $fold}} open{{end}}><summary>Ветка и отдельные этапы вручную</summary>
+    <div class="field" style="margin-top:8px"><label for="branch">Ветка</label><div><input id="branch" type="text" size="44" value="{{.DefaultBranch}}" class="mono"><div class="hint">workspace задачи: один на все этапы. Создаётся от свежего origin/{{.BaseBranch}} при первом запуске; по умолчанию имя = ссылка на задачу</div></div></div>
+    <div class="field"><label>Исследовать как</label><div><div class="segmented" id="plan-mode">
+      <label class="seg{{if not .LooksLikeBug}} checked{{end}} tip" data-tip="{{kindTip "plan"}}"><input type="radio" name="plan_mode" value=""{{if not .LooksLikeBug}} checked{{end}}> Задачу · план реализации</label>
+      <label class="seg{{if .LooksLikeBug}} checked{{end}} tip" data-tip="{{kindTip "bug"}}"><input type="radio" name="plan_mode" value="bug"{{if .LooksLikeBug}} checked{{end}}> Баг · root cause и исправление</label>
+    </div>
+    <div class="hint" id="plan-mode-hint">{{if .LooksLikeBug}}по меткам и названию похоже на баг{{else}}переключите, если это дефект{{end}}</div></div></div>
+    {{template "context-picker" (dict "Sessions" .PlanSessions "Kinds" "plan" "More" (dict "Sessions" .ImplSessions "Kinds" "implement"))}}
+  <div class="actions left" style="margin-top:10px">
+    {{if .Active}}<span class="small muted">сейчас идёт запуск #{{.Active.ID}}</span>
+    {{else if .FlowRuns}}<span class="small muted">задачу ведёт процесс: приостановите его, чтобы запускать этапы вручную</span>
+    {{else}}
+      {{if and (eq .State "failed") (not .Flow)}}<a class="btn btn-sm" href="{{runPath .Failed.Kind .Failed.ID}}">Посмотреть ошибку</a>
+        <button class="btn btn-sm tip" data-tip="{{kindTip "retry"}}" onclick="post('/api/runs/{{.Failed.ID}}/retry', {}, this).then(r => r && go(r.redirect))">Повторить</button>{{end}}
+      {{if .Impl}}<a class="btn btn-sm" href="{{runPath .Impl.Kind .Impl.ID}}">Подготовить MR</a>
+        <a class="btn btn-sm" href="{{runPath .Impl.Kind .Impl.ID}}#workspace">Показать diff</a>
+        {{if or .StandSkill .StandTestSkill}}<a class="btn btn-sm tip" data-tip="{{kindTip "stand-issue"}}" href="#stand">Проверить на стенде</a>{{end}}
+      {{else if .Plan}}<button class="btn btn-sm tip" data-tip="{{kindTip "implement_plan"}}" onclick="startRun('/api/issues/{{.Issue.ID}}/runs', 'implement', this, {plan_run: '{{.Plan.ID}}', notes: document.getElementById('notes').value, branch: document.getElementById('branch').value})">{{if .PlanIsBug}}Исправить{{else}}Реализовать этот план{{end}}</button>
+        <a class="btn btn-sm" href="{{runPath .Plan.Kind .Plan.ID}}">{{if .PlanIsBug}}Открыть разбор{{else}}Открыть план{{end}}</a>{{end}}
+      <button class="btn btn-sm tip" data-tip="{{kindTip "plan"}}" onclick="startRun('/api/issues/{{.Issue.ID}}/runs', 'plan', this, {notes: document.getElementById('notes').value, mode: planMode()})">Исследовать{{if .Plan}} заново{{end}}</button>
+      <button class="btn btn-sm tip" data-tip="{{kindTip "implement"}}" onclick="startRun('/api/issues/{{.Issue.ID}}/runs', 'implement', this, {notes: document.getElementById('notes').value, branch: document.getElementById('branch').value})">Решить сразу</button>
+    {{end}}
+  </div>
+  </details>
+  {{if $fold}}</details>{{end}}
+</section>
+{{end}}
+
+{{if and .Active (not .FlowRuns)}}
 <div class="progress-box" data-run-status="{{.Active.ID}}" data-status="{{.Active.Status}}" data-started="{{.Active.StartedAt}}" data-reload="1">
   <div class="progress-head">{{template "status" .Active.Status}} <b>{{kindLabel .Active.Kind}}</b> · {{.Active.Runner}} · <span class="elapsed">—</span> · <a href="{{runPath .Active.Kind .Active.ID}}">открыть сессию</a></div>
   <div class="progress"><div class="progress-bar indeterminate"></div></div>
@@ -116,7 +148,7 @@
 </section>
 {{end}}
 
-{{if and .Impl (not .Active) (or .StandSkill .StandTestSkill)}}
+{{if and .Impl (not .Active) (not .Flow) (or .StandSkill .StandTestSkill)}}
 {{template "stand-card" (dict "Scope" "issues" "ID" .Issue.ID "Branch" .Impl.Branch "Skill" .StandSkill "TestSkill" .StandTestSkill "Tip" (kindTip "stand-issue") "Last" .Stand
   "Text" (printf "Агент возьмёт workspace ветки %s (или создаст его из ветки), через skill стенда зальёт изменённые файлы решения на стенд — включая ещё не закоммиченные, прогонит там тесты по затронутому коду, напишет скрипт-эмуляцию функциональности задачи с моками внешних систем, запустит его на стенде и вынесет вердикт: работает ли решение. Код решения не меняется; на стенде не трогаются git и БД. Скрипт остаётся в workspace: его можно закоммитить вместе с решением или удалить." .Impl.Branch))}}
 {{end}}
@@ -163,21 +195,8 @@
 </section>
 {{end}}
 
-<section class="card" id="solve">
-  <div class="card-head"><h2>Указания агенту</h2><span class="small muted">необязательно</span></div>
-  <div class="field"><label for="notes">Что учесть</label><div style="flex:1"><textarea id="notes" rows="3" maxlength="8000" data-issue="{{.Issue.ID}}" data-saved="{{.Issue.AgentNotes}}" placeholder="Как решать, что учесть, чего не трогать. Пусто — задача решается как есть. Сохраняется у задачи сама.">{{.Issue.AgentNotes}}</textarea><div class="small muted focus-state" id="notes-state">{{if .Issue.AgentNotes}}сохранено{{end}}</div></div></div>
-  <div class="field"><label>Исследовать как</label><div><div class="segmented" id="plan-mode">
-    <label class="seg{{if not .LooksLikeBug}} checked{{end}} tip" data-tip="{{kindTip "plan"}}"><input type="radio" name="plan_mode" value=""{{if not .LooksLikeBug}} checked{{end}}> Задачу · план реализации</label>
-    <label class="seg{{if .LooksLikeBug}} checked{{end}} tip" data-tip="{{kindTip "bug"}}"><input type="radio" name="plan_mode" value="bug"{{if .LooksLikeBug}} checked{{end}}> Баг · root cause и исправление</label>
-  </div>
-  <div class="hint" id="plan-mode-hint">{{if .LooksLikeBug}}по меткам и названию похоже на баг{{else}}переключите, если это дефект{{end}}</div></div></div>
-  <details class="section"><summary>Дополнительно: ветка</summary>
-    <div class="field" style="margin-top:8px"><label for="branch">Ветка</label><div><input id="branch" type="text" size="44" value="{{.DefaultBranch}}" class="mono"><div class="hint">workspace задачи: один на все этапы — исследование, план и реализация идут в нём. Создаётся от свежего origin/{{.BaseBranch}} при первом запуске; по умолчанию имя = ссылка на задачу, как принято в проекте</div></div></div>
-  </details>
-</section>
-
 <section class="card" id="history">
-  <div class="card-head"><h2>История сессий по задаче</h2></div>
+  <details class="section"{{if not .Flow}} open{{end}}><summary><h2 class="inline-h2">Сессии агентов по задаче ({{len .Runs}})</h2></summary>
   {{if not .Runs}}<p class="muted">Запусков ещё не было.</p>{{else}}
   <table class="table compact">
     <thead><tr><th>#</th><th>Тип</th><th>Статус</th><th>Агент</th><th>Ветка</th><th>Токены</th><th>Время</th><th>Старт</th><th>Итог</th></tr></thead>
@@ -198,5 +217,6 @@
     </tbody>
   </table>
   {{end}}
+</details>
 </section>
 {{end}}

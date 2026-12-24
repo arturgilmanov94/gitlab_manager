@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -428,6 +429,9 @@ func containsInt(list []int64, v int64) bool {
 	return false
 }
 
+// sessions numbers the agent sessions of fakes with a Reply.
+var sessions atomic.Int64
+
 // FakeRunner returns canned structured outputs in order and records requests.
 type FakeRunner struct {
 	mu        sync.Mutex
@@ -439,6 +443,8 @@ type FakeRunner struct {
 	Session   string
 	Ask       []runner.PermissionRequest // permission prompts the fake agent raises before answering
 	Decisions []runner.PermissionDecision
+	// Reply, when set, answers instead of Outputs and does the agent's file changes itself.
+	Reply func(ctx context.Context, req runner.Request) (map[string]any, error)
 }
 
 // AskWrite makes the next run ask for a permission to write a file (like Claude Code outside the working dir).
@@ -471,7 +477,11 @@ func (f *FakeRunner) Run(ctx context.Context, req runner.Request) (*runner.Resul
 	}
 	// Like Claude Code: the session id arrives with the init event, tokens with every turn.
 	session := f.Session
-	if session == "" {
+	if f.Reply != nil { // like a real agent: a session of its own unless one is continued
+		if session = req.ResumeSessionID; session == "" {
+			session = fmt.Sprintf("sess-%d", sessions.Add(1))
+		}
+	} else if session == "" {
 		session = "sess-1"
 	} else if session == "-" { // "-" = the agent reports no session id (Codex/Cursor may not)
 		session = ""
@@ -521,6 +531,14 @@ func (f *FakeRunner) Run(ctx context.Context, req runner.Request) (*runner.Resul
 	}
 	if f.FailWith != "" {
 		return nil, errors.New(f.FailWith)
+	}
+	if f.Reply != nil && len(req.Schema) > 0 {
+		out, err := f.Reply(ctx, req)
+		if err != nil {
+			return partial, err
+		}
+		raw, _ := json.Marshal(out)
+		return &runner.Result{Structured: raw, SessionID: session, Models: []string{"claude-opus-4-1"}, Usage: runner.Usage{Input: 1000, Output: 200}, DurationMs: 5, Raw: []byte(`{"ok":1}`)}, nil
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()

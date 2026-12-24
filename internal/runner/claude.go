@@ -180,7 +180,7 @@ func (c *Claude) Run(ctx context.Context, req Request) (*Result, error) {
 
 	logf(req.Log, "$ cwd=%s\n$ %s %s\n--- prompt ---\n%s\n--- end prompt ---\n", req.Dir, c.Bin, quoteArgs(args), req.Prompt)
 	started := time.Now()
-	if err := cmd.Start(); err != nil {
+	if err := startAgent(cmd, req); err != nil {
 		return nil, err
 	}
 	session := &streamSession{req: req, stdin: stdin, log: req.Log, clock: clock, usage: map[string]Usage{}}

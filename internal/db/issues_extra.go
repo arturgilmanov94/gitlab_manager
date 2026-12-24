@@ -8,6 +8,8 @@ var IssueStages = []struct{ Key, Label string }{
 	{"research", "Исследование"},
 	{"planned", "Есть план"},
 	{"implementing", "Реализация"},
+	{"reviewing", "Code review"},
+	{"testing", "Проверка на стенде"},
 	{"implemented", "Готово к MR"},
 	{"review", "MR на ревью"},
 	{"merged", "MR влит"},

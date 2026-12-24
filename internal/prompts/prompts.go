@@ -137,16 +137,20 @@ var PlanSchema = []byte(`{
   "type": "object",
   "properties": {
     "summary": {"type": "string", "description": "markdown, 3-10 sentences in short paragraphs: what the task asks for and the proposed approach"},
+    "approach": {"type": "string", "description": "markdown: the chosen approach and why; when there were real alternatives, name them and why they lost"},
     "steps": {"type": "array", "items": {"type": "string"}, "description": "ordered implementation steps, each one self-contained (markdown, inline code for identifiers)"},
     "files": {"type": "array", "items": {"type": "object", "properties": {
       "path": {"type": "string"}, "change": {"type": "string", "description": "what changes there and why"}
     }, "required": ["path", "change"], "additionalProperties": false}},
-    "risks": {"type": "array", "items": {"type": "string"}},
-    "questions": {"type": "array", "items": {"type": "string"}, "description": "open questions for the author/business"},
+    "risks": {"type": "array", "items": {"type": "string"}, "description": "risks, dependencies, edge cases and neighbouring functionality the change can affect, each with how to close it"},
+    "acceptance": {"type": "array", "items": {"type": "string"}, "description": "checkable criteria of done: every requirement of the task, one per item"},
+    "test_scenarios": {"type": "array", "items": {"type": "string"}, "description": "what to exercise on a running system: the main scenario first, then edge and negative cases, then likely regressions; action -> expected result"},
+    "assumptions": {"type": "array", "items": {"type": "string"}, "description": "what you decided yourself where the task was silent"},
+    "questions": {"type": "array", "items": {"type": "string"}, "description": "open questions for the author/business that do not block the work"},
     "estimate": {"type": "string", "description": "rough size: XS/S/M/L/XL with one sentence"},
     ` + questionsSchema + `
   },
-  "required": ["summary", "steps", "files", "risks", "questions", "estimate", "ask"],
+  "required": ["summary", "approach", "steps", "files", "risks", "acceptance", "test_scenarios", "assumptions", "questions", "estimate", "ask"],
   "additionalProperties": false
 }`)
 
@@ -194,9 +198,10 @@ var ImplementSchema = []byte(`{
     "commits": {"type": "array", "description": "your work split into local commits, in order: each a logical step with a message in the project's convention and the paths it contains (relative to the worktree). Every changed file belongs to exactly one commit. The dashboard creates these commits locally after the run; nothing is pushed. Empty only when nothing changed.", "items": {"type": "object", "properties": {
       "message": {"type": "string"}, "paths": {"type": "array", "items": {"type": "string"}}
     }, "required": ["message", "paths"], "additionalProperties": false}},
+    ` + implementExtras + `,
     ` + questionsSchema + `
   },
-  "required": ["summary", "changes", "tests", "todo", "self_review", "commit_message", "commits", "ask"],
+  "required": ["summary", "changes", "tests", "todo", "self_review", "commit_message", "commits", "decisions", "plan_changes", "replan", "results", "ask"],
   "additionalProperties": false
 }`)
 
@@ -346,6 +351,8 @@ type MRContext struct {
 	// Since is set for an incremental review (verify): Files and Diff then hold only what changed in the MR's files
 	// between the previously reviewed SHA and the head, not the whole MR.
 	Since string
+	// Local: the diff is of a local task branch, there is no MR to ask GitLab about.
+	Local bool
 }
 
 // FileChange is one changed file with its change type.
@@ -376,7 +383,11 @@ func contextBlock(c *MRContext, head string) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("\n--- prefetched by the dashboard (GitLab, at the head SHA above) ---\n")
+	if c.Local {
+		b.WriteString("\n--- prepared by the dashboard (the task branch at the head SHA above) ---\n")
+	} else {
+		b.WriteString("\n--- prefetched by the dashboard (GitLab, at the head SHA above) ---\n")
+	}
 	if c.Worktree != "" {
 		b.WriteString("You are in a READ-ONLY git worktree checked out at exactly the head SHA (" + c.Worktree + "): read the MR's files directly with Read/Grep instead of fetching them from GitLab. Do not change anything here.\n")
 	}
@@ -411,6 +422,8 @@ func contextBlock(c *MRContext, head string) string {
 		b.WriteString("MR diff:\n```diff\n" + c.Diff + "\n```\n")
 	case c.DiffTruncated && c.Since != "":
 		b.WriteString("The incremental diff is too large to inline; read the listed files and compare with `git diff " + c.Since + " " + head + " -- <file>` where needed.\n")
+	case c.DiffTruncated && c.Local:
+		b.WriteString("The diff is too large to inline; read it per file with `git diff` as described above.\n")
 	case c.DiffTruncated:
 		b.WriteString("The diff is too large to inline; fetch it per file with `glab api` only where needed.\n")
 	}
@@ -429,6 +442,7 @@ type Issue struct {
 	Local                     bool           // created in the dashboard: no GitLab issue behind it
 	Comments                  []IssueComment // people's comments on the task, oldest first
 	MRs                       []string       // MRs linked to the task, one line each
+	Brief                     string         // what earlier stages of the task's process left for this one ("" = a run started by hand)
 }
 
 // IssueComment is a comment on a task.
@@ -554,6 +568,9 @@ func issueBlock(issue Issue, notes string) string {
 	if strings.TrimSpace(notes) != "" {
 		fmt.Fprintf(&b, "\n--- additional instructions from the developer ---\n%s\n--- end instructions ---\n", strings.TrimSpace(notes))
 	}
+	if issue.Brief != "" {
+		fmt.Fprintf(&b, "\n--- context of the task from the dashboard (earlier stages and the developer) ---\n%s\n--- end context ---\n", strings.TrimSpace(issue.Brief))
+	}
 	return b.String()
 }
 
@@ -561,7 +578,8 @@ func issueBlock(issue Issue, notes string) string {
 func Plan(issue Issue, notes string, b Branch, s *skill.Skill) string {
 	return SlashPrefix(s, issue.WebURL) + "Mode: PLAN (read-only analysis of a task)\n\n" + issueBlock(issue, notes) + branchLine(b, true) + skillLine(s) + "\n\n" +
 		"Study the task and the relevant code in this worktree. Produce a concrete implementation plan: " +
-		"ordered steps, files to change with what changes, risks/regressions to watch, open questions, and a rough size estimate. " +
+		"the chosen approach and why, ordered steps, files to change with what changes, risks/regressions to watch, criteria of done, scenarios to test, " +
+		"assumptions, open questions, and a rough size estimate. For a defect find the root cause first and put it with the evidence into `approach`. " +
 		"You may fetch more context from GitLab with read-only `glab api` calls (linked issues, related MRs).\n" + questionsRule + "\n" + readOnlyRules()
 }
 
@@ -835,13 +853,15 @@ var StandSchema = []byte(`{
     "summary": {"type": "string", "minLength": 60, "description": "markdown, 3-8 sentences: what was deployed, what was run on the stand, overall outcome"},
     "deployed": {"type": "array", "items": {"type": "string"}, "description": "repository-relative paths synced to the stand"},
     "tests": {"type": "string", "description": "markdown: which tests/checks ran on the stand and their result; 'none' with the reason if nothing could run"},
+    ` + standChecks + `,
     "script_path": {"type": "string", "description": "repository-relative path of the emulation script written in the worktree; empty if none"},
     "script_output": {"type": "string", "description": "trimmed output of the emulation script on the stand (last ~60 lines); empty if not run"},
     "problems": {"type": "array", "items": {"type": "object", "properties": {
       "severity": {"type": "string", "enum": ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]},
+      "cause": ` + causeSchema + `,
       "title": {"type": "string"},
       "description": {"type": "string", "description": "markdown with evidence from the stand (output, log lines, file:line)"}
-    }, "required": ["severity", "title", "description"], "additionalProperties": false}, "description": "problems observed while running the MR on the stand"},
+    }, "required": ["severity", "cause", "title", "description"], "additionalProperties": false}, "description": "problems observed while running the MR on the stand"},
     "changes": {"type": "array", "items": {"type": "object", "properties": {
       "path": {"type": "string"}, "description": {"type": "string"}
     }, "required": ["path", "description"], "additionalProperties": false}, "description": "files created or changed in the worktree (the script, fixtures)"},
@@ -849,7 +869,7 @@ var StandSchema = []byte(`{
     "commit_message": {"type": "string", "description": "suggested commit message if the script is worth keeping; empty otherwise"},
     ` + questionsSchema + `
   },
-  "required": ["summary", "deployed", "tests", "script_path", "script_output", "problems", "changes", "todo", "commit_message", "ask"],
+  "required": ["summary", "deployed", "version_confirmed", "version_evidence", "checks", "tests", "script_path", "script_output", "problems", "changes", "todo", "commit_message", "ask"],
   "additionalProperties": false
 }`)
 
@@ -866,10 +886,11 @@ func standAccess(standSkill *skill.Skill) string {
 // emulation script with mocked external systems, report. diffCmd lists the changed files; subject names what is checked.
 func standSteps(diffCmd, subject string) string {
 	return "1. List the files " + subject + " changes: " + diffCmd + ".\n" +
-		"2. Sync exactly those files to the stand with the stand skill's push mechanism (paths are identical on the stand). Never run `git push`, `git pull`, checkout or reset on the stand; never run DB migrations or touch Redis/DB data unless the developer's instructions explicitly ask — list what was skipped in `todo`.\n" +
+		"2. Sync exactly those files to the stand with the stand skill's push mechanism (paths are identical on the stand). Never run `git push`, `git pull`, checkout or reset on the stand; never run DB migrations or touch Redis/DB data unless the developer's instructions explicitly ask — list what was skipped in `todo`. After the push compare the checksums of these files here and on the stand: `version_confirmed` is true only when they all match, the comparison goes to `version_evidence`.\n" +
 		"3. On the stand, run the project's tests/checks that cover the touched code (unit tests of the touched classes, linters the project uses). Record the outcome in `tests`.\n" +
 		"4. Write an emulation script in this worktree, in the place the project uses for one-off scripts (look at the existing conventions), named after " + subject + ". It must exercise the functionality " + subject + " adds or changes end-to-end while mocking or stubbing external systems (HTTP APIs, queues, mail, payment providers) so it runs on the stand without side effects. Push it to the stand, run it there, capture the output in `script_output` and the path in `script_path`.\n" +
-		"5. Report problems you observed (errors, wrong behaviour, missing config) in `problems` with evidence, and everything that needs a human in `todo`.\n"
+		"5. Fill `checks`: one entry per scenario you exercised or could not exercise — the main scenario, edge and negative cases, the integrations it touches, a smoke check of the neighbouring functionality, the likely regressions; as many as the size and risk of the change deserve. `actual` is what you saw on the stand, never what the code promises: a scenario you did not run is `blocked` or `skipped`, not `passed`.\n" +
+		"6. Report problems you observed (errors, wrong behaviour, missing config) in `problems` with evidence and the honest `cause` (`defect` only when the change itself is wrong), and everything that needs a human in `todo`.\n"
 }
 
 // StandTest builds the prompt that deploys the MR to the developer's stand and exercises it there. standSkill is the
@@ -895,7 +916,7 @@ func StandTestIssue(issue Issue, notes, branch, baseBranch string, standSkill *s
 		fmt.Sprintf("You are in a git worktree on branch `%s` (based on `origin/%s`), which holds the implementation of the task above — possibly with uncommitted changes. "+
 			"Your job is to confirm that the implementation actually works by running it, not by reading the code alone. Steps:\n", branch, baseBranch) +
 		standSteps(fmt.Sprintf("`git diff --name-status origin/%s` plus untracked files from `git status --short`", baseBranch), "the implementation") +
-		"6. Verdict: state clearly in `summary` whether the solution satisfies the task (what was exercised, what passed, what did not); what could not be verified on the stand goes to `todo`.\n" +
+		"7. Verdict: state clearly in `summary` whether the solution satisfies the task (what was exercised, what passed, what did not); what could not be verified on the stand goes to `todo`.\n" +
 		"Do not modify the implementation itself in this run — only add the script and its fixtures; a bug you find is a `problems` entry, not a fix. Leave the stand consistent: if you had to change stand-only config, revert it.\n" + questionsRule + "\n" + editRules()
 }
 

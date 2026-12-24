@@ -88,7 +88,7 @@ func (c *Codex) Run(ctx context.Context, req Request) (*Result, error) {
 
 	logf(req.Log, "$ cwd=%s\n$ %s %s\n--- prompt ---\n%s\n--- end prompt ---\n", req.Dir, c.Bin, quoteArgs(args), req.Prompt)
 	started := time.Now()
-	runErr := cmd.Run()
+	runErr := runAgent(cmd, req)
 	elapsed := time.Since(started).Milliseconds()
 	logf(req.Log, "--- stderr ---\n%s\n--- stdout ---\n%s\n--- exit in %d ms ---\n", stderr.String(), stdout.String(), elapsed)
 

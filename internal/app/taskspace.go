@@ -69,6 +69,11 @@ func (s *Service) UpdateWorkspace(runID int64) (string, error) {
 	if s.Worktrees == nil || !s.Worktrees.Exists(run.WorkDir) || s.Worktrees.IsReview(run.WorkDir) {
 		return "", userErr("workspace уже удалён")
 	}
+	if run.IssueID != nil {
+		if err := s.workflowRuns(*run.IssueID); err != nil {
+			return "", err
+		}
+	}
 	if busy, _ := s.DB.ActiveRunForWorkDir(run.WorkDir); busy != nil {
 		return "", userErr("в этом workspace сейчас работает запуск #%d: дождитесь его или остановите", busy.ID)
 	}

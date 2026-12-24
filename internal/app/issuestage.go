@@ -81,7 +81,26 @@ func (s *Service) UpdateIssueStage(issueID int64) {
 	}
 	runs, _ := s.DB.ListRunsForIssue(issueID)
 	mrs, _ := s.DB.IssueLinks(issueID)
-	_ = s.DB.SetIssueStage(issueID, ComputeStage(issue, runs, mrs))
+	stage := ComputeStage(issue, runs, mrs)
+	if wf, _ := s.DB.WorkflowOfIssue(issueID); wf != nil {
+		stage = workflowIssueStage(wf, stage)
+	}
+	_ = s.DB.SetIssueStage(issueID, stage)
+}
+
+// workflowIssueStage is the stage of a task led by a process; computed is what its runs and MRs say. An unfinished
+// process is where the task is; a finished one leaves «готово к MR» unless an MR has already taken over.
+func workflowIssueStage(wf *db.Workflow, computed string) string {
+	switch {
+	case computed == "done" || wf.Status == db.WorkflowCancelled:
+		return computed
+	case wf.Status == db.WorkflowDone || wf.Stage == db.StageDone:
+		if computed == "review" || computed == "merged" {
+			return computed
+		}
+		return "implemented"
+	}
+	return map[string]string{db.StagePlan: "research", db.StageImplement: "implementing", db.StageReview: "reviewing", db.StageTest: "testing"}[wf.Stage]
 }
 
 // ComputeStage derives the stage of a task: the task closed → done; a linked MR merged → merged, open → review;
@@ -162,6 +181,18 @@ func (s *Service) IssuesOfMR(mr *db.MergeRequest) []db.Issue {
 }
 
 func itoa64(n int64) string { return strconv.FormatInt(n, 10) }
+
+// TaskFromText splits a request typed in one field into a title (the first line) and a description (the rest; the whole
+// text when the first line is too long for a title).
+func TaskFromText(text string) (title, description string) {
+	text = strings.TrimSpace(text)
+	first, rest, _ := strings.Cut(text, "\n")
+	title = strings.TrimSpace(strings.TrimLeft(first, "#-* "))
+	if r := []rune(title); len(r) > 120 {
+		return strings.TrimSpace(string(r[:117])) + "…", text
+	}
+	return title, strings.TrimSpace(rest)
+}
 
 // CreateLocalTask creates a task without a GitLab issue in a project (0 = the default one).
 func (s *Service) CreateLocalTask(projectID int64, title, description string) (*db.Issue, error) {

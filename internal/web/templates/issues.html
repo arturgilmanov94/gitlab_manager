@@ -1,22 +1,23 @@
 {{define "content"}}
+<section class="card composer">
+  <form class="new-task-form" onsubmit="return newTask(event)">
+    <textarea name="text" rows="3" required placeholder="Новая задача: что нужно сделать? Первая строка станет названием, остальное — описанием (markdown)."></textarea>
+    <div class="inline">
+      <button type="submit" name="start" value="1" class="btn btn-primary tip" data-tip="{{kindTip "process"}}">Создать и запустить</button>
+      <button type="submit" name="start" value="" class="btn tip" data-tip="Задача без issue в GitLab: та же карточка и тот же процесс, запустить можно позже. Синхронизация её не удаляет.">Только создать</button>
+      {{if gt (len .Base.Projects) 1}}<label class="small">Проект <select name="project">{{range .Base.Projects}}<option value="{{.ID}}"{{if eq .ID $.Base.Project}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>{{end}}
+    </div>
+  </form>
+</section>
 <section class="toolbar">
   <div class="tb-left">
     <div class="tb-row">
-      <button class="btn btn-primary tip" data-tip="{{kindTip "sync-issues"}}" onclick="post('/api/issues/sync', {}, this).then(r => r && (flash('Синхронизировано ' + r.synced + ' задач для @' + r.username + (r.archived ? ', закрытых скрыто: ' + r.archived : '') + (r.pruned ? ', убрано: ' + r.pruned : '') + ' · ' + r.seconds + ' с', true), reload()))">Синхронизировать с GitLab</button>
+      <button class="btn tip" data-tip="{{kindTip "sync-issues"}}" onclick="post('/api/issues/sync', {}, this).then(r => r && (flash('Синхронизировано ' + r.synced + ' задач для @' + r.username + (r.archived ? ', закрытых скрыто: ' + r.archived : '') + (r.pruned ? ', убрано: ' + r.pruned : '') + ' · ' + r.seconds + ' с', true), reload()))">Синхронизировать с GitLab</button>
     </div>
     <form class="inline tb-row" onsubmit="return addRef(event, '/api/issues')">
       <input type="text" name="ref" placeholder="Ссылка на задачу или #123" size="30" required>
       <button type="submit" class="btn tip" data-tip="{{kindTip "add"}}">Добавить</button>
     </form>
-    <details class="tb-row new-task">
-      <summary class="btn tip" data-tip="Задача без issue в GitLab: та же страница, исследование, план и реализация в своём workspace. Синхронизация её не удаляет.">Новая задача</summary>
-      <form class="new-task-form" onsubmit="return newTask(event)">
-        {{if gt (len .Base.Projects) 1}}<label class="small">Проект <select name="project">{{range .Base.Projects}}<option value="{{.ID}}"{{if eq .ID $.Base.Project}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>{{end}}
-        <input type="text" name="title" placeholder="Что сделать" maxlength="300" required>
-        <textarea name="description" rows="4" placeholder="Описание: контекст, ожидаемый результат, ограничения (markdown)"></textarea>
-        <div class="inline"><button type="submit" class="btn btn-primary btn-sm">Создать</button><button type="button" class="btn btn-sm btn-link" onclick="this.closest('details').removeAttribute('open')">Отмена</button></div>
-      </form>
-    </details>
     <div class="tb-row tb-filter-row">
       <input type="text" data-filter="#issues-table" placeholder="Фильтр: номер, название, метки…" size="30">
       {{if .Issues}}{{template "filters" (dict "Target" "#issues-table" "Labels" .Base.Labels)}}{{end}}
@@ -29,13 +30,14 @@
 </section>
 
 {{if not .Issues}}
-<div class="empty"><b>Пока нет задач.</b><br>Вставьте ссылку на issue, синхронизируйте назначенные вам или создайте «Новую задачу» без GitLab.</div>
+<div class="empty"><b>Пока нет задач.</b><br>Опишите задачу выше, вставьте ссылку на issue или синхронизируйте назначенные вам.</div>
 {{else}}
 <div class="card table-card">
 <table class="table list" id="issues-table">
   <thead><tr><th>Задача</th><th>Название</th><th>Состояние</th><th class="right"></th></tr></thead>
   <tbody>
   {{range .Issues}}
+  {{$flow := index $.Flows .ID}}{{$led := and $flow.ID (ne $flow.State "cancelled") (not .StageManual) (not (eq .Stage "merged" "done")) (not (and (eq $flow.State "done") (eq .Stage "review")))}}
   {{$busy := and .Last (or (eq .Last.Status "running") (eq .Last.Status "queued") (eq .Last.Status "waiting"))}}
   {{$waiting := and .Last (eq .Last.Status "waiting")}}
   <tr data-labels="{{labelSlugs .Labels}}">
@@ -46,7 +48,9 @@
     </td>
     <td data-label="Состояние">
       <div class="state-stack" data-ai-state>
-        {{if and (not $busy) (not $waiting) .Stage (or .StageManual (eq .Stage "review") (eq .Stage "merged") (eq .Stage "done"))}}<span class="state state-{{if eq .Stage "merged" "done"}}success{{else}}info{{end}}"><span class="glyph">{{if eq .Stage "merged" "done"}}✓{{else}}◐{{end}}</span> {{stageLabel .Stage}}</span>{{if .StageManual}}<span class="small muted">стадия вручную</span>{{end}}
+        {{if $led}}<a href="{{issuePath .ID}}{{if eq $flow.State "waiting"}}#approval{{end}}"{{if $flow.RunID}} data-run-status="{{$flow.RunID}}" data-status="{{if eq $flow.State "waiting"}}waiting{{else}}{{.Last.Status}}{{end}}"{{end}}>{{template "wf-state" $flow}}</a>
+          <span class="small muted">{{template "wf-dots" $flow}} этап {{$flow.Step}} из {{$flow.Total}}{{if $flow.Note}}<span class="clamp">{{$flow.Note}}</span>{{end}}</span>
+        {{else if and (not $busy) (not $waiting) .Stage (or .StageManual (eq .Stage "review") (eq .Stage "merged") (eq .Stage "done"))}}<span class="state state-{{if eq .Stage "merged" "done"}}success{{else}}info{{end}}"><span class="glyph">{{if eq .Stage "merged" "done"}}✓{{else}}◐{{end}}</span> {{stageLabel .Stage}}</span>{{if .StageManual}}<span class="small muted">стадия вручную</span>{{end}}
         {{else if not .Last}}<span class="state state-neutral"><span class="glyph">○</span> Новая</span>
         {{else if $waiting}}<a href="{{runPath .Last.Kind .Last.ID}}#approval" data-run-status="{{.Last.ID}}" data-status="{{.Last.Status}}"><span class="state state-warning"><span class="glyph">⚠</span> Нужен ваш ответ</span></a>
         {{else if $busy}}<a href="{{runPath .Last.Kind .Last.ID}}" data-run-status="{{.Last.ID}}" data-status="{{.Last.Status}}"><span class="state state-info"><span class="spinner"></span> {{if eq .Last.Kind "plan"}}Исследуется{{else}}Пишется код{{end}}</span></a>
@@ -58,7 +62,13 @@
     </td>
     <td class="actions-cell">
       <div class="actions">
-        {{if $waiting}}
+        {{if $led}}
+          {{if eq $flow.State "waiting"}}<a class="btn btn-sm btn-primary" href="{{issuePath .ID}}#approval">Ответить агенту</a>
+          {{else if eq $flow.State "blocked"}}<a class="btn btn-sm btn-primary" href="{{issuePath .ID}}#process">Решить</a>
+          {{else if eq $flow.State "paused"}}<button class="btn btn-sm btn-primary" onclick="processAction('{{.ID}}', 'resume', this)">Продолжить</button>
+          {{else if eq $flow.State "done"}}<a class="btn btn-sm btn-primary" href="{{issuePath .ID}}#ship">Push и MR</a>
+          {{else}}<a class="btn btn-sm" href="{{issuePath .ID}}">Открыть</a>{{end}}
+        {{else if $waiting}}
           <a class="btn btn-sm btn-primary" href="{{runPath .Last.Kind .Last.ID}}#approval">Ответить агенту</a>
         {{else if $busy}}
           <a class="btn btn-sm btn-primary" href="{{runPath .Last.Kind .Last.ID}}">Открыть сессию</a>
@@ -66,26 +76,26 @@
           <a class="btn btn-sm" href="{{runPath .Last.Kind .Last.ID}}">Посмотреть ошибку</a>
           <button class="btn btn-sm btn-primary tip" data-tip="{{kindTip "retry"}}" onclick="post('/api/runs/{{.Last.ID}}/retry', {}, this).then(r => r && go(r.redirect))">Повторить</button>
         {{else if and .Last (eq .Last.Status "done") (eq .Last.Kind "plan")}}
-          <button class="btn btn-sm btn-primary tip" data-tip="{{kindTip "implement_plan"}}" onclick="startRun('/api/issues/{{.ID}}/runs', 'implement', this, {plan_run: '{{.Last.ID}}'})">Реализовать этот план</button>
+          <button class="btn btn-sm btn-primary tip" data-tip="{{kindTip "process"}}" onclick="startProcess('{{.ID}}', this, {plan_run: '{{.Last.ID}}'})">Запустить по плану</button>
           <a class="btn btn-sm" href="{{runPath .Last.Kind .Last.ID}}">Открыть план</a>
         {{else if and .Last (eq .Last.Status "done") (eq .Last.Kind "implement")}}
           <a class="btn btn-sm btn-primary" href="{{runPath .Last.Kind .Last.ID}}">Подготовить MR</a>
         {{else}}
-          <button class="btn btn-sm btn-primary tip" data-tip="{{kindTip "plan"}}" onclick="startRun('/api/issues/{{.ID}}/runs', 'plan', this)">Исследовать</button>
-          <button class="btn btn-sm tip" data-tip="{{kindTip "implement"}}" onclick="startRun('/api/issues/{{.ID}}/runs', 'implement', this)">Решить сразу</button>
+          <button class="btn btn-sm btn-primary tip" data-tip="{{kindTip "process"}}" onclick="startProcess('{{.ID}}', this)">Запустить</button>
         {{end}}
         <details class="menu">
           <summary title="Ещё действия">⋯</summary>
           <div class="menu-items">
-            {{if not $busy}}
+            {{if and $led (eq $flow.State "waiting" "running")}}<button class="item" onclick="processAction('{{.ID}}', 'pause', this)">Приостановить процесс</button><div class="divider"></div>
+            {{else if not $busy}}
               <button class="item tip" data-tip="{{kindTip "plan"}}" onclick="startRun('/api/issues/{{.ID}}/runs', 'plan', this)">Исследовать{{if .Last}} заново{{end}}<span class="sub">без изменений кода</span></button>
-              <a class="item" href="{{issuePath .ID}}#solve">Решить с указаниями…<span class="sub">свои указания агенту, имя ветки</span></a>
+              <a class="item" href="{{issuePath .ID}}#launch">Запустить с указаниями…<span class="sub">что учесть, ветка, стенд</span></a>
               <div class="divider"></div>
             {{end}}
             {{if not .Local}}<a class="item ext" href="{{.WebURL}}" target="_blank" rel="noopener">GitLab</a>{{end}}
             <a class="item" href="{{issuePath .ID}}#history">История сессий</a>
             <div class="divider"></div>
-            {{if $busy}}<button class="item danger tip" data-tip="{{kindTip "stop"}}" onclick="post('/api/runs/{{.Last.ID}}/cancel', {}, this).then(() => setTimeout(reload, 800))">Остановить</button>{{end}}
+            {{if and $busy (not $led)}}<button class="item danger tip" data-tip="{{kindTip "stop"}}" onclick="post('/api/runs/{{.Last.ID}}/cancel', {}, this).then(() => setTimeout(reload, 800))">Остановить</button>{{end}}
             <button class="item danger tip" data-tip="{{kindTip "remove"}}" onclick="confirm('Убрать задачу из dashboard? Ветки и workspace не удаляются.') && del('/api/issues/{{.ID}}', this).then(r => r && reload())">Убрать из dashboard</button>
           </div>
         </details>

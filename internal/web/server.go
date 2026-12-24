@@ -158,6 +158,23 @@ func New(svc *app.Service, version string, runners []runner.Runner) (*Server, er
 		"noteText":   noteText,
 		"note":       renderNote,
 		"stageLabel": db.StageLabel,
+		"stageName": func(stage string) string {
+			if stage == "" {
+				return ""
+			}
+			return db.WorkflowStageLabel(stage)
+		},
+		"stageNumber": func(i int) int { return i + 1 },
+		"stageNumbers": func(n int) []int {
+			out := make([]int, n)
+			for i := range out {
+				out[i] = i + 1
+			}
+			return out
+		},
+		"pred":       func(n int) int { return n - 1 },
+		"checkType":  checkType,
+		"causeLabel": app.CauseText,
 		"roleWords":  func(roles string) string { return strings.ReplaceAll(roles, ",", " ") },
 		"hasRole": func(roles, role string) bool {
 			for _, r := range strings.Split(roles, ",") {
@@ -443,12 +460,23 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/issues/local", func(w http.ResponseWriter, r *http.Request) {
 		body := readBody(r)
 		pid, _ := strconv.ParseInt(body["project"], 10, 64)
-		issue, err := s.svc.CreateLocalTask(pid, body["title"], body["description"])
+		title, description := body["title"], body["description"]
+		if title == "" {
+			title, description = app.TaskFromText(body["text"])
+		}
+		issue, err := s.svc.CreateLocalTask(pid, title, description)
 		if err != nil {
 			s.result(w, nil, err)
 			return
 		}
-		s.result(w, map[string]any{"redirect": issuePath(issue.ID)}, nil)
+		out := map[string]any{"redirect": issuePath(issue.ID)}
+		if body["start"] == "1" {
+			// The task is there either way: a process that cannot start is told about, not lost with the text.
+			if _, err := s.svc.StartWorkflow(issue.ID, app.WorkflowOptions{Agent: body["runner"]}); err != nil {
+				out["warning"] = "Задача создана, но процесс не запущен: " + err.Error()
+			}
+		}
+		s.result(w, out, nil)
 	})
 	s.mux.HandleFunc("POST /api/issues/{id}/edit", func(w http.ResponseWriter, r *http.Request) {
 		body := readBody(r)
@@ -467,6 +495,7 @@ func (s *Server) routes() {
 		s.result(w, map[string]any{}, s.svc.DeleteIssue(pathID(r)))
 	})
 	s.mux.HandleFunc("POST /api/issues/{id}/runs", s.apiStartIssueRun)
+	s.mux.HandleFunc("POST /api/issues/{id}/workflow", s.apiWorkflow)
 
 	s.mux.HandleFunc("GET /api/runs/{id}", s.apiRun)
 	s.mux.HandleFunc("POST /api/runs/{id}/retry", func(w http.ResponseWriter, r *http.Request) {
@@ -824,7 +853,17 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	flows := s.svc.WorkflowBadges()
 	for _, issue := range issues {
+		if flow, ok := flows[issue.ID]; ok && flow.State != db.WorkflowCancelled {
+			switch {
+			case flow.State == db.WorkflowBlocked:
+				inbox = append(inbox, inboxItem{Tone: "warning", Glyph: "⚠", Title: fmt.Sprintf("#%d · нужно решение · %s", issue.IID, flow.Label), Detail: issue.Title + " · " + flow.Note, Href: issuePath(issue.ID) + "#process", Action: "Решить"})
+			case flow.State == db.WorkflowDone && issue.Stage == "implemented":
+				inbox = append(inbox, inboxItem{Tone: "success", Glyph: "✓", Title: fmt.Sprintf("#%d · готово к MR", issue.IID), Detail: issue.Title, Href: issuePath(issue.ID) + "#ship", Action: "Push и MR"})
+			}
+			continue
+		}
 		if issue.Last != nil && issue.Last.Status == db.StatusDone && issue.Last.Kind == db.KindImplement {
 			inbox = append(inbox, inboxItem{Tone: "success", Glyph: "✓", Title: fmt.Sprintf("#%d · готово к MR", issue.IID), Detail: issue.Title,
 				Href: runPath(issue.Last.Kind, issue.Last.ID), Action: "Подготовить MR"})
@@ -844,7 +883,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 
 func inboxRank(item inboxItem) int {
 	switch {
-	case strings.Contains(item.Title, "нужен ваш ответ"):
+	case strings.Contains(item.Title, "нужен ваш ответ"), strings.Contains(item.Title, "нужно решение"):
 		return 0
 	case strings.Contains(item.Title, "Pipeline failed"):
 		return 1
@@ -1022,7 +1061,56 @@ func (s *Server) issues(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	s.render(w, "issues", map[string]any{"Base": s.base(r, "issues", "Задачи"), "Issues": openIssues(issues)})
+	s.render(w, "issues", map[string]any{"Base": s.base(r, "issues", "Задачи"), "Issues": openIssues(issues), "Flows": s.svc.WorkflowBadges()})
+}
+
+// apiWorkflow is every action of the developer on the process of a task.
+func (s *Server) apiWorkflow(w http.ResponseWriter, r *http.Request) {
+	body, id := readBody(r), pathID(r)
+	var err error
+	switch body["action"] {
+	case "start":
+		planID, _ := strconv.ParseInt(body["plan_run"], 10, 64)
+		_, err = s.svc.StartWorkflow(id, app.WorkflowOptions{Agent: body["runner"], Notes: body["notes"], Branch: body["branch"], SkipTest: body["skip_test"] == "1", PlanRunID: planID})
+	case "pause":
+		err = s.svc.PauseWorkflow(id)
+	case "resume":
+		err = s.svc.ResumeWorkflow(id)
+	case "cancel":
+		err = s.svc.CancelWorkflow(id)
+	case "restart":
+		err = s.svc.RestartStage(id, body["stage"])
+	case "rework":
+		err = s.svc.ReworkTask(id, body["text"])
+	case "context":
+		err = s.svc.AddContext(id, body["text"], body["from"])
+	case "plan":
+		err = s.svc.SavePlan(id, body["text"])
+	case "skip_test":
+		err = s.svc.SkipTest(id)
+	default:
+		writeJSON(w, 400, map[string]any{"error": "action must be start, pause, resume, cancel, restart, rework, context, plan or skip_test"})
+		return
+	}
+	s.result(w, map[string]any{"redirect": issuePath(id)}, err)
+}
+
+func checkType(t string) string {
+	switch t {
+	case "main":
+		return "основной сценарий"
+	case "edge":
+		return "пограничный случай"
+	case "negative":
+		return "негативный сценарий"
+	case "integration":
+		return "интеграция"
+	case "smoke":
+		return "смежный функционал"
+	case "regression":
+		return "регрессия"
+	}
+	return t
 }
 
 // openIssues is the task list: an issue closed in GitLab is kept in the database for its run history but is no
@@ -1156,7 +1244,15 @@ func (s *Server) issuePage(w http.ResponseWriter, r *http.Request) {
 	case plan != nil:
 		state = "planned"
 	}
+	flow := svc.WorkflowView(issue.ID)
+	var push *app.PushPreview
+	if flow != nil && flow.Status == db.WorkflowDone && flow.ImplementRun != nil {
+		if push, _ = svc.PushPreviewFor(flow.ImplementRun.ID); push != nil && !push.Ready && push.HasUpstream {
+			push = nil // everything is on origin already
+		}
+	}
 	s.render(w, "issue", map[string]any{
+		"Flow": flow, "FlowRuns": flow != nil && flow.Status == db.WorkflowRunning, "Push": push, "Blob": blobBase(issue.WebURL),
 		"Base": s.base(r, "issues", fmt.Sprintf("#%d %s", issue.IID, issue.Title)), "Issue": issue, "Runs": runs, "Active": active,
 		"Plan": plan, "Impl": impl, "Failed": failed, "State": state, "LooksLikeBug": issue.LooksLikeBug(), "PlanIsBug": plan != nil && plan.Mode == "bug",
 		// Every stage works in the task's worktree (T19), so both pickers offer the sessions of that worktree.
@@ -1195,7 +1291,8 @@ func (s *Server) runPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	svc := s.svc.ForRun(run.ID) // skills, worktrees and review directories of the object's project
-	data := map[string]any{"Base": s.base(r, "runs", fmt.Sprintf("Run #%d", run.ID)), "Run": run, "Blob": "", "SHA": run.HeadSHA}
+	data := map[string]any{"Base": s.base(r, "runs", fmt.Sprintf("Run #%d", run.ID)), "Run": run, "Blob": "", "SHA": run.HeadSHA,
+		"MR": (*db.MergeRequest)(nil)} // typed: a review of a task branch has findings and no MR
 	if run.MRID != nil {
 		mr, _ := svc.DB.GetMR(*run.MRID)
 		data["MR"] = mr
@@ -1285,6 +1382,10 @@ func (s *Server) runPage(w http.ResponseWriter, r *http.Request) {
 			var report map[string]any
 			_ = json.Unmarshal([]byte(run.ResultJSON), &report)
 			data["Report"] = report
+			if run.Kind == db.KindStandTest {
+				rep := app.TestReportOf(run)
+				data["TestReport"] = &rep
+			}
 		}
 		if !run.Active() {
 			data["Worktree"] = svc.Worktree(run)
@@ -1459,7 +1560,7 @@ func (s *Server) apiStartIssueRun(w http.ResponseWriter, r *http.Request) {
 		notes := body["notes"]
 		if planID, perr := strconv.ParseInt(body["plan_run"], 10, 64); perr == nil && planID > 0 {
 			if plan, _ := s.svc.DB.GetRun(planID); plan != nil && plan.ResultJSON != "" {
-				notes = strings.TrimSpace(notes + "\n\nPlan from the investigation run (follow it unless it contradicts the code you find):\n" + planAsText(plan.ResultJSON))
+				notes = strings.TrimSpace(notes + "\n\nPlan from the investigation run (follow it unless it contradicts the code you find):\n" + planAsText(plan))
 			}
 		}
 		runID, err = s.svc.StartImplement(id, body["runner"], notes, body["branch"], cont)
@@ -1669,6 +1770,8 @@ func kindTip(kind string) string {
 		return "Агент создаст отдельный workspace на ветке MR и исправит код по нерешённым обсуждениям ревьюеров. Commit и push — только по вашей кнопке."
 	case "plan":
 		return "Агент изучит задачу и код без изменений: план, затронутые файлы, риски, открытые вопросы, оценка."
+	case "process":
+		return "Задача пройдёт этапы сама: план, реализация, code review и проверка на стенде, каждый — отдельным агентом. Замечания и дефекты возвращают её на реализацию. Если агенту нужно ваше решение, вопрос появится в карточке. Push и MR — только по вашей кнопке."
 	case "implement":
 		return "Агент создаст отдельный workspace на новой ветке и реализует задачу; ваша рабочая копия не меняется. Commit, push и MR — по вашим кнопкам."
 	case "implement_plan":
@@ -2003,60 +2106,7 @@ func errorTitle(kind string) string {
 }
 
 // planAsText renders a plan result JSON as readable text for the implementation notes.
-func planAsText(raw string) string {
-	var plan struct {
-		Summary string   `json:"summary"`
-		Steps   []string `json:"steps"`
-		Files   []struct {
-			Path   string `json:"path"`
-			Change string `json:"change"`
-		} `json:"files"`
-		Risks []string `json:"risks"`
-	}
-	if json.Unmarshal([]byte(raw), &plan) != nil {
-		return raw
-	}
-	var bug struct {
-		RootCause string   `json:"root_cause"`
-		Fix       string   `json:"fix"`
-		Evidence  []string `json:"evidence"`
-	}
-	if json.Unmarshal([]byte(raw), &bug) == nil && bug.RootCause != "" {
-		var b strings.Builder
-		b.WriteString(plan.Summary + "\n\nRoot cause:\n" + bug.RootCause + "\n\nProposed fix:\n" + bug.Fix + "\n")
-		if len(bug.Evidence) > 0 {
-			b.WriteString("\nEvidence:\n")
-			for _, e := range bug.Evidence {
-				b.WriteString("- " + e + "\n")
-			}
-		}
-		if len(plan.Risks) > 0 {
-			b.WriteString("\nRisks:\n")
-			for _, r := range plan.Risks {
-				b.WriteString("- " + r + "\n")
-			}
-		}
-		return b.String()
-	}
-	var b strings.Builder
-	b.WriteString(plan.Summary + "\n\nSteps:\n")
-	for i, step := range plan.Steps {
-		fmt.Fprintf(&b, "%d. %s\n", i+1, step)
-	}
-	if len(plan.Files) > 0 {
-		b.WriteString("\nFiles:\n")
-		for _, f := range plan.Files {
-			fmt.Fprintf(&b, "- %s: %s\n", f.Path, f.Change)
-		}
-	}
-	if len(plan.Risks) > 0 {
-		b.WriteString("\nRisks:\n")
-		for _, r := range plan.Risks {
-			fmt.Fprintf(&b, "- %s\n", r)
-		}
-	}
-	return b.String()
-}
+func planAsText(run *db.Run) string { return app.PlanText(run) }
 
 // projectCookie remembers the project chosen in the header switcher ("" or "0" = all projects).
 const projectCookie = "project"

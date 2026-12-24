@@ -360,8 +360,30 @@
   window.newTask = async function (event) {
     event.preventDefault();
     const f = event.target;
-    const data = await call('POST', '/api/issues/local', { project: f.project ? f.project.value : '', title: f.title.value, description: f.description.value }, f.querySelector('button[type=submit]'));
-    if (data) go(data.redirect);
+    const start = event.submitter && event.submitter.value === '1';
+    const data = await call('POST', '/api/issues/local', { project: f.project ? f.project.value : '', text: f.text.value, start: start ? '1' : '', runner: selectedRunner() }, event.submitter);
+    if (data) { if (data.warning) flash(data.warning, false); go(data.redirect); }
+    return false;
+  };
+
+  // The process of a task (docs/WORKFLOW.md): start it with the choices of the task page, act on it, send it text.
+  window.startProcess = async function (id, button, extra) {
+    const value = (el) => { const e = document.getElementById(el); return e ? e.value : ''; };
+    const stand = document.getElementById('with-stand');
+    const body = Object.assign({ action: 'start', runner: selectedRunner(), notes: value('notes'), branch: value('branch'), skip_test: stand && !stand.checked ? '1' : '' }, extra || {});
+    const data = await call('POST', `/api/issues/${id}/workflow`, body, button);
+    if (data) { flash('Процесс запущен: этапы пойдут сами', true); if (location.pathname.endsWith('/issue/' + id)) setTimeout(reload, 400); else go(data.redirect); }
+  };
+  window.processAction = async function (id, action, button, extra, question) {
+    if (question && !confirm(question)) return;
+    const data = await call('POST', `/api/issues/${id}/workflow`, Object.assign({ action }, extra || {}), button);
+    if (data) setTimeout(reload, 400);
+  };
+  window.processForm = async function (event, id, action) {
+    event.preventDefault();
+    const f = event.target;
+    const data = await call('POST', `/api/issues/${id}/workflow`, { action, text: f.text.value, from: f.from ? f.from.value : '' }, event.submitter);
+    if (data) { f.reset(); reload(); }
     return false;
   };
   window.editTask = async function (event, id) {

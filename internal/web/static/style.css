@@ -11,6 +11,7 @@
   --font: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, "Noto Sans", Helvetica, Arial, sans-serif;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html { font-size: 13px; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.5 var(--font); }
 a { color: var(--primary); text-decoration: none; } a:hover { text-decoration: underline; }
@@ -619,3 +620,21 @@ details.card[open] > summary.card-head h2::before { content: "▾"; }
   .inbox-item .inbox-text { flex: 1 1 180px; min-width: 0; }
   .inbox-item > .btn, .inbox-item > form, .inbox-item > a.btn { margin-left: auto; }
 }
+
+/* ---- process of a task */
+.composer textarea { width: 100%; max-width: none; }
+.table.fit td.nowrap { width: 1%; }
+.wf-steps { list-style: none; margin: 0 0 12px; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.wf-step { display: flex; gap: 10px; min-width: 0; border-top: 3px solid var(--border); padding-top: 10px; }
+.wf-step .wf-text { min-width: 0; overflow-wrap: anywhere; }
+.wf-mark { flex: none; width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 12px; background: var(--neutral-soft); color: var(--fg-2); }
+.wf-step.s-passed { border-color: var(--success); } .wf-step.s-passed .wf-mark { background: var(--success-soft); color: var(--success); }
+.wf-step.s-running { border-color: var(--info); } .wf-step.s-running .wf-mark { background: var(--info-soft); color: var(--info); }
+.wf-step.s-waiting, .wf-step.s-returned { border-color: var(--warning); } .wf-step.s-waiting .wf-mark, .wf-step.s-returned .wf-mark { background: var(--warning-soft); color: var(--warning); }
+.wf-step.s-failed { border-color: var(--danger); } .wf-step.s-failed .wf-mark { background: var(--danger-soft); color: var(--danger); }
+.wf-dots { display: inline-flex; gap: 3px; vertical-align: middle; margin-right: 4px; }
+.wf-dots i { width: 14px; height: 4px; border-radius: 2px; background: var(--border-strong); }
+.wf-dots i.passed { background: var(--success); } .wf-dots i.now { background: var(--info); }
+.wf-dots i.waiting, .wf-dots i.blocked { background: var(--warning); } .wf-dots i.paused { background: var(--muted); }
+.checks td { max-width: 420px; overflow-wrap: anywhere; }
+@media (max-width: 800px) { .wf-steps { grid-template-columns: 1fr; } }

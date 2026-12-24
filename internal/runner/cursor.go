@@ -69,7 +69,7 @@ func (c *Cursor) Run(ctx context.Context, req Request) (*Result, error) {
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	logf(req.Log, "$ cwd=%s\n$ %s %s\n--- prompt ---\n%s\n--- end prompt ---\n", req.Dir, c.Bin, quoteArgs(args), prompt)
 	started := time.Now()
-	runErr := cmd.Run()
+	runErr := runAgent(cmd, req)
 	elapsed := time.Since(started).Milliseconds()
 	logf(req.Log, "--- stderr ---\n%s\n--- stdout ---\n%s\n--- exit in %d ms ---\n", stderr.String(), stdout.String(), elapsed)
 	if ctx.Err() == context.DeadlineExceeded {

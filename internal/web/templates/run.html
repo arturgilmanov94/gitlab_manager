@@ -86,28 +86,7 @@
 </div>
 {{end}}
 
-{{if .Questions}}
-<div class="approval-box" id="approval">
-  <h2>⚠ Нужен ваш ответ: агент задаёт вопросы по задаче</h2>
-  <p class="small secondary">Агент остановился, чтобы не угадывать. Ответьте на каждый вопрос: выберите вариант или напишите свой. Ответы уйдут в ту же сессию, и работа продолжится.</p>
-  <form class="questions" onsubmit="return answerQuestions(event, '{{.Run.ID}}')">
-    {{range .Questions}}
-    <fieldset class="question" data-question="{{.ID}}">
-      <legend><b>{{.Ordinal}}.</b> {{.Question}}</legend>
-      {{if .Why}}<div class="small muted why">{{md .Why $.Blob $.SHA}}</div>{{end}}
-      {{range $i, $opt := .Options}}<label class="option"><input type="radio" name="opt_{{$.ID}}" value="{{$opt}}" data-q="{{$.ID}}"> {{$opt}}</label>{{end}}
-      <label class="option free"><input type="radio" name="opt_{{.ID}}" value="" data-q="{{.ID}}"{{if not .Options}} checked hidden{{end}}> {{if .Options}}Свой ответ:{{else}}Ответ:{{end}}</label>
-      <textarea name="free_{{.ID}}" rows="2" placeholder="Свой ответ или уточнение к выбранному варианту"></textarea>
-    </fieldset>
-    {{end}}
-    <div class="actions left">
-      <button type="submit" class="btn btn-primary tip" data-tip="{{kindTip "answer"}}">Ответить и продолжить</button>
-      <button type="button" class="btn btn-danger tip" data-tip="{{kindTip "stop"}}" onclick="post('/api/runs/{{.Run.ID}}/cancel', {}, this).then(() => setTimeout(reload, 800))">Остановить</button>
-      <span class="small muted">Сессия ждёт сколько нужно; перезапуск dashboard её не теряет.</span>
-    </div>
-  </form>
-</div>
-{{end}}
+{{if .Questions}}{{template "questions-form" (dict "RunID" .Run.ID "Questions" .Questions "Blob" .Blob "SHA" .SHA)}}{{end}}
 
 {{if and (not .Run.Active) .Timeline}}
 <div class="timeline done" id="timeline">{{template "timeline" .Timeline}}</div>
@@ -220,7 +199,7 @@
   {{with index .Bug "questions"}}<h3>Открытые вопросы</h3><ul>{{range .}}<li>{{md . $.Blob $.SHA}}</li>{{end}}</ul>{{end}}
   {{if .Issue}}<div class="actions left" style="margin-top:12px">
     <button class="btn btn-primary tip" data-tip="Агент реализует предложенное исправление в отдельном workspace на новой ветке; root cause и предложение передаются ему как указания." onclick="startRun('/api/issues/{{.Issue.ID}}/runs', 'implement', this, {plan_run: '{{.Run.ID}}'})">Исправить</button>
-    <a class="btn" href="{{issuePath .Issue.ID}}#solve">Изменить указания…</a>
+    <a class="btn" href="{{issuePath .Issue.ID}}#launch">Изменить указания…</a>
   </div>{{end}}
 </section>
 {{end}}
@@ -229,14 +208,19 @@
 <section class="card">
   <div class="card-head"><h2>План решения</h2><span class="badge">оценка: {{index .Plan "estimate"}}</span></div>
   <div class="summary">{{md (index .Plan "summary") .Blob .SHA}}</div>
+  {{with index .Plan "approach"}}<h3>Подход</h3>{{md . $.Blob $.SHA}}{{end}}
   <h3>Шаги</h3><ol>{{range index .Plan "steps"}}<li>{{md . $.Blob $.SHA}}</li>{{end}}</ol>
   <h3>Файлы</h3>
   <table class="table compact"><tbody>{{range index .Plan "files"}}<tr><td class="mono small nowrap">{{index . "path"}}</td><td>{{md (index . "change") $.Blob $.SHA}}</td></tr>{{end}}</tbody></table>
   {{with index .Plan "risks"}}<h3>Риски</h3><ul>{{range .}}<li>{{md . $.Blob $.SHA}}</li>{{end}}</ul>{{end}}
+  {{with index .Plan "acceptance"}}<h3>Критерии готовности</h3><ul>{{range .}}<li>{{md . $.Blob $.SHA}}</li>{{end}}</ul>{{end}}
+  {{with index .Plan "test_scenarios"}}<h3>Сценарии проверки</h3><ol>{{range .}}<li>{{md . $.Blob $.SHA}}</li>{{end}}</ol>{{end}}
+  {{with index .Plan "assumptions"}}<h3>Допущения</h3><ul>{{range .}}<li>{{md . $.Blob $.SHA}}</li>{{end}}</ul>{{end}}
   {{with index .Plan "questions"}}<h3>Открытые вопросы</h3><ul>{{range .}}<li>{{md . $.Blob $.SHA}}</li>{{end}}</ul>{{end}}
-  {{if .Issue}}<div class="actions left" style="margin-top:12px">
-    <button class="btn btn-primary tip" data-tip="{{kindTip "implement_plan"}}" onclick="startRun('/api/issues/{{.Issue.ID}}/runs', 'implement', this, {plan_run: '{{.Run.ID}}'})">Реализовать этот план</button>
-    <a class="btn" href="{{issuePath .Issue.ID}}#solve">Изменить указания…</a>
+  {{if and .Issue (not .Run.WorkflowStepID)}}<div class="actions left" style="margin-top:12px">
+    <button class="btn btn-primary tip" data-tip="Процесс по задаче с этим планом: реализация, code review и проверка на стенде пойдут сами." onclick="startProcess('{{.Issue.ID}}', this, {plan_run: '{{.Run.ID}}'})">Запустить процесс с этим планом</button>
+    <button class="btn tip" data-tip="{{kindTip "implement_plan"}}" onclick="startRun('/api/issues/{{.Issue.ID}}/runs', 'implement', this, {plan_run: '{{.Run.ID}}'})">Реализовать этот план</button>
+    <a class="btn" href="{{issuePath .Issue.ID}}#launch">Изменить указания…</a>
     <button class="btn tip" data-tip="{{kindTip "plan-file"}}" onclick="post('/api/runs/{{.Run.ID}}/plan-file', {}, this).then(r => r && (flash('План сохранён: ' + r.path, true), reload()))">{{if .Run.PlanPath}}Сохранить план в проект ещё раз{{else}}Сохранить план в проект{{end}}</button>
   </div>
   <div class="small muted" style="margin-top:6px">{{if .Run.PlanPath}}файл плана: <span class="mono">{{.Run.PlanPath}}</span> <button class="btn btn-sm btn-link" onclick="copyText('{{.Run.PlanPath}}')">скопировать путь</button>{{else}}каталог планов: <span class="mono">{{.PlansDir}}</span>{{end}}</div>{{end}}
@@ -254,12 +238,13 @@
     </tbody></table>{{end}}
     {{if eq .Run.Kind "stand_test"}}
       {{with index .Report "deployed"}}<h3>Залито на стенд</h3><ul class="mono small">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
+      {{with .TestReport}}{{if .Checks}}<h3>Проверки по сценариям</h3>{{template "test-checks" .}}{{end}}{{end}}
       {{with index .Report "problems"}}<h3>Проблемы на стенде</h3><table class="table compact"><tbody>{{range .}}<tr><td><span class="sev sev-{{index . "severity"}}">{{index . "severity"}}</span></td><td><b>{{index . "title"}}</b><div class="small">{{md (index . "description") $.Blob $.SHA}}</div></td></tr>{{end}}</tbody></table>{{end}}
       {{with index .Report "script_path"}}<h3>Скрипт-эмуляция</h3><div class="mono small">{{.}}</div>{{end}}
       {{with index .Report "script_output"}}<details class="section" open><summary>Вывод скрипта на стенде</summary><pre class="log">{{.}}</pre></details>{{end}}
     {{end}}
     {{with index .Report "changes"}}<h3>Изменения</h3><table class="table compact"><tbody>{{range .}}<tr><td class="mono small nowrap">{{index . "path"}}</td><td>{{md (index . "description") $.Blob $.SHA}}</td></tr>{{end}}</tbody></table>{{end}}
-    <h3>Проверки</h3>{{md (index .Report "tests") .Blob .SHA}}
+    {{with index .Report "tests"}}<h3>Проверки</h3>{{md . $.Blob $.SHA}}{{end}}
     {{if .FixResults}}<h3>Выбранные замечания</h3>
     <table class="table compact"><thead><tr><th>Замечание</th><th>Итог</th><th>Что сделано</th></tr></thead><tbody>
     {{range .FixResults}}<tr><td>{{if .Finding}}<span class="sev sev-{{.Finding.Severity}}">{{.Finding.Severity}}</span> <b>{{.Finding.Title}}</b><div class="mono small muted">{{.Finding.File}}{{if .Finding.Line}}:{{deref .Finding.Line}}{{end}}</div>{{else}}<span class="muted">замечание удалено</span>{{end}}</td>

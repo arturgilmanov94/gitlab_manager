@@ -1,0 +1,24 @@
+{{/* questions-form: the agent's blocking questions, answered on the session page and in the task card.
+     Keys: RunID, Questions, Blob, SHA. */}}
+{{define "questions-form"}}
+<div class="approval-box" id="approval">
+  <h2>⚠ Нужен ваш ответ: агент задаёт вопросы по задаче</h2>
+  <p class="small secondary">Агент остановился, чтобы не угадывать. Ответьте на каждый вопрос: выберите вариант или напишите свой. Ответы уйдут в ту же сессию, и работа продолжится.</p>
+  <form class="questions" onsubmit="return answerQuestions(event, '{{.RunID}}')">
+    {{range $q := .Questions}}
+    <fieldset class="question" data-question="{{$q.ID}}">
+      <legend><b>{{$q.Ordinal}}.</b> {{$q.Question}}</legend>
+      {{if $q.Why}}<div class="small muted why">{{md $q.Why $.Blob $.SHA}}</div>{{end}}
+      {{range $q.Options}}<label class="option"><input type="radio" name="opt_{{$q.ID}}" value="{{.}}"> {{.}}</label>{{end}}
+      <label class="option free"><input type="radio" name="opt_{{$q.ID}}" value=""{{if not $q.Options}} checked hidden{{end}}> {{if $q.Options}}Свой ответ:{{else}}Ответ:{{end}}</label>
+      <textarea name="free_{{$q.ID}}" rows="2" placeholder="Свой ответ или уточнение к выбранному варианту"></textarea>
+    </fieldset>
+    {{end}}
+    <div class="actions left">
+      <button type="submit" class="btn btn-primary tip" data-tip="{{kindTip "answer"}}">Ответить и продолжить</button>
+      <button type="button" class="btn btn-danger tip" data-tip="{{kindTip "stop"}}" onclick="post('/api/runs/{{.RunID}}/cancel', {}, this).then(() => setTimeout(reload, 800))">Остановить</button>
+      <span class="small muted">Сессия ждёт сколько нужно; перезапуск dashboard её не теряет.</span>
+    </div>
+  </form>
+</div>
+{{end}}

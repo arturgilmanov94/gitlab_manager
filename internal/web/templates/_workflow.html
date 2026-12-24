@@ -1,0 +1,154 @@
+{{/* The process of a task (docs/WORKFLOW.md). */}}
+
+{{/* wf-dots: stages in a list row. Keys: . = app.WorkflowBadge */}}
+{{define "wf-dots"}}<span class="wf-dots" aria-hidden="true">{{range $i := stageNumbers .Total}}<i class="{{if eq $.State "done"}}passed{{else if lt $i $.Step}}passed{{else if eq $i $.Step}}now {{$.State}}{{end}}"></i>{{end}}</span>{{end}}
+
+{{define "wf-state"}}
+{{if eq .State "waiting"}}<span class="state state-warning"><span class="glyph">⚠</span> Нужен ваш ответ</span>
+{{else if eq .State "running"}}<span class="state state-info"><span class="spinner"></span> {{.Label}}</span>
+{{else if eq .State "paused"}}<span class="state state-neutral"><span class="glyph">❚❚</span> Пауза · {{.Label}}</span>
+{{else if eq .State "blocked"}}<span class="state state-danger"><span class="glyph">⚠</span> Нужно решение · {{.Label}}</span>
+{{else if eq .State "done"}}<span class="state state-success"><span class="glyph">✓</span> Готово к MR</span>
+{{else}}<span class="state state-neutral"><span class="glyph">—</span> Процесс отменён</span>{{end}}{{end}}
+
+{{/* wf-card: stages, what happens now, what is needed. Keys: Flow (*app.WorkflowView), Issue */}}
+{{define "wf-card"}}
+{{$f := .Flow}}{{$id := .Issue.ID}}
+<section class="card wf-card wf-{{$f.State}}" id="process">
+  <div class="card-head"><h2>Процесс</h2><span class="small muted">пройдено этапов: {{$f.Done}} из {{$f.Total}} · агент {{$f.Agent}} · ветка <span class="mono">{{$f.Branch}}</span>{{if and $f.Rounds (ne $f.State "done")}} · доработок подряд: {{$f.Rounds}}{{end}}</span></div>
+  <ol class="wf-steps">
+    {{range $i, $s := $f.Stages}}
+    <li class="wf-step s-{{$s.State}}">
+      <div class="wf-mark">{{if eq $s.State "passed"}}✓{{else if eq $s.State "running"}}<span class="spinner"></span>{{else if eq $s.State "waiting"}}⚠{{else if eq $s.State "returned"}}↩{{else if eq $s.State "failed"}}✕{{else if eq $s.State "stale"}}↻{{else if eq $s.State "skipped"}}—{{else}}{{stageNumber $i}}{{end}}</div>
+      <div class="wf-text">
+        <b>{{$s.Label}}</b>
+        <div class="small muted">{{if eq $s.State "running"}}идёт{{else if eq $s.State "waiting"}}ждёт вашего ответа{{else if eq $s.State "stale"}}результат устарел, будет пройден заново{{else if eq $s.State "returned"}}вернул на доработку: {{$s.Note}}{{else if $s.Note}}{{$s.Note}}{{else}}ещё не начат{{end}}</div>
+        {{if $s.Run}}<div class="small"><a href="{{runPath $s.Run.Kind $s.Run.ID}}">сессия #{{$s.Run.ID}}</a>{{if gt $s.Attempts 1}} · попыток: {{$s.Attempts}}{{end}}</div>{{end}}
+      </div>
+    </li>
+    {{end}}
+  </ol>
+  {{if and (eq $f.State "running") $f.Run}}
+  <div class="progress-box" data-run-status="{{$f.Run.ID}}" data-status="{{$f.Run.Status}}" data-started="{{$f.Run.StartedAt}}" data-reload="1">
+    <div class="progress-head">{{template "status" $f.Run.Status}} <b>{{kindLabel $f.Run.Kind}}</b> · {{$f.Run.Runner}} · <span class="elapsed">—</span> · <a href="{{runPath $f.Run.Kind $f.Run.ID}}{{if eq $f.Run.Status "waiting"}}#approval{{end}}">{{if eq $f.Run.Status "waiting"}}агент просит разрешение — ответить{{else}}открыть сессию{{end}}</a></div>
+    {{if $f.Run.Progress}}<div class="progress-now">сейчас: {{$f.Run.Progress}}</div>{{end}}
+    <div class="progress"><div class="progress-bar indeterminate"></div></div>
+  </div>
+  {{else if and (eq $f.State "running") $f.Note}}<div class="alert">{{$f.Note}}</div>
+  {{else if eq $f.State "blocked"}}
+  <div class="alert alert-warning"><b>Нужно ваше решение.</b> {{$f.Note}}
+    <div class="actions left" style="margin-top:8px">
+      <button class="btn btn-sm btn-primary" onclick="processAction('{{$id}}', 'resume', this)">{{if eq $f.Reason "unverified"}}Проверить на стенде ещё раз{{else if eq $f.Reason "limit"}}Продолжить доработку{{else}}Продолжить{{end}}</button>
+      {{if eq $f.Workflow.Stage "test"}}<button class="btn btn-sm" onclick="processAction('{{$id}}', 'skip_test', this, {}, 'Завершить без проверки на стенде? В итоге будет написано, что стенда не было.')">Завершить без стенда</button>{{end}}
+      <a class="btn btn-sm" href="#add-context">Уточнить требования</a>
+    </div>
+  </div>
+  {{else if eq $f.State "paused"}}<div class="alert">Процесс на паузе: агент не работает, сессия и workspace сохранены.</div>{{end}}
+</section>
+{{end}}
+
+{{define "wf-decisions"}}
+<section class="card" id="decisions">
+  <div class="card-head"><h2>Ваши решения</h2><span class="small muted">ответы агенту, требования, правки плана</span></div>
+  {{if .Decisions}}
+  <table class="table compact fit"><tbody>
+    {{range .Decisions}}<tr><td class="small muted nowrap">{{when .At}}</td><td class="small nowrap">{{stageName .Stage}}</td><td>{{.Title}}{{if .Detail}}<div><b class="prewrap">{{.Detail}}</b></div>{{end}}</td></tr>{{end}}
+  </tbody></table>
+  {{else}}<p class="muted small">Ваших решений пока не потребовалось.</p>{{end}}
+</section>
+{{end}}
+
+{{define "wf-results"}}
+{{$f := .Flow}}{{$id := .Issue.ID}}
+{{if $f.Summary}}
+<section class="card" id="summary"><div class="card-head"><h2>Итог</h2><span class="small muted">{{when $f.FinishedAt}}</span></div>
+  <div class="summary">{{md $f.Summary $.Blob ""}}</div></section>
+{{end}}
+
+{{with .Push}}
+<section class="card" id="ship">
+  <div class="card-head"><h2>{{if .ExistingMR}}Push в MR !{{.ExistingMR.IID}}{{else}}Push и draft MR{{end}}</h2><span class="small muted">ничего не отправляется, пока вы не подтвердите</span></div>
+  {{if .Commits}}<ol class="commit-list">{{range .Commits}}<li><span class="mono small muted">{{shortSHA .SHA}}</span> <b>{{.Subject}}</b></li>{{end}}</ol>{{end}}
+  <form class="mr-form" onsubmit="return shipForm(event, '{{$f.ImplementRun.ID}}')" data-branch="{{.Branch}}" data-count="{{len .Commits}}" data-existing="{{if .ExistingMR}}{{.ExistingMR.IID}}{{end}}">
+    {{if not .ExistingMR}}
+    <div class="field"><label for="mr-title">Заголовок</label><div style="flex:1"><input id="mr-title" name="title" type="text" style="width:100%" value="{{.Title}}"></div></div>
+    <div class="field"><label for="mr-desc">Описание</label><div style="flex:1"><textarea id="mr-desc" name="description" rows="8" style="width:100%" class="mono">{{.Body}}</textarea></div></div>{{end}}
+    <div class="actions left">{{if .Ready}}<button type="submit" class="btn btn-primary">{{if .ExistingMR}}Push{{else}}Push и создать draft MR{{end}}</button>{{else}}<span class="small muted">{{.Why}}</span>{{end}}</div>
+  </form>
+</section>
+{{end}}
+
+{{if $f.ReviewRun}}
+<section class="card" id="review">
+  <details class="section"{{if $f.Blocking}} open{{end}}>
+  <summary><h2 class="inline-h2">Code review</h2> <span class="small muted">{{if $f.Blocking}}блокирующих замечаний: {{$f.Blocking}}{{else}}блокирующих замечаний нет{{end}} · всего в последнем проходе: {{len $f.Findings}} · <a href="{{runPath $f.ReviewRun.Kind $f.ReviewRun.ID}}">сессия #{{$f.ReviewRun.ID}}</a></span></summary>
+  {{if $f.Requirements}}<h3>Требования</h3><table class="table compact fit"><tbody>
+    {{range $f.Requirements}}<tr><td class="nowrap">{{if .Met}}<span class="state state-success"><span class="glyph">✓</span> выполнено</span>{{else if eq .Status "partial"}}<span class="state state-warning"><span class="glyph">⚠</span> частично</span>{{else}}<span class="state state-danger"><span class="glyph">✕</span> нет</span>{{end}}</td><td>{{.Requirement}}{{if .Note}}<div class="small muted">{{.Note}}</div>{{end}}</td></tr>{{end}}
+  </tbody></table>{{end}}
+  {{if $f.Findings}}<h3>Замечания</h3><table class="table compact fit"><tbody>
+    {{range $f.Findings}}<tr id="finding-{{.ID}}"><td><span class="sev sev-{{.Severity}}">{{.Severity}}</span></td><td class="nowrap"><span class="fstatus fstatus-{{.Status}}">{{fstatusLabel .Status}}</span></td>
+      <td><details class="fix"><summary><b>{{.Title}}</b> <span class="mono small muted">{{.File}}{{if .Line}}:{{deref .Line}}{{end}}</span></summary>{{md .Description $.Blob ""}}{{if .Suggestion}}{{md .Suggestion $.Blob ""}}{{end}}{{if .VerifyNote}}<p class="small muted">{{.VerifyNote}}</p>{{end}}</details></td>
+      <td class="nowrap">{{if and (eq .Status "open") (ne $f.State "running")}}<button class="btn btn-sm tip" data-tip="Замечание не будет исправляться и перестанет удерживать задачу. Решение попадёт в итог." onclick="post('/api/findings/{{.ID}}/status', {status: 'ignored'}, this).then(r => r && reload())">Не исправлять</button>{{end}}</td></tr>{{end}}
+  </tbody></table>{{end}}
+  </details>
+</section>
+{{end}}
+
+{{if $f.Test}}
+<section class="card" id="test">
+  <details class="section"{{if ne $f.TestVerdict.Outcome "passed"}} open{{end}}>
+  <summary><h2 class="inline-h2">Проверка на стенде</h2> <span class="small muted">{{if eq $f.TestVerdict.Outcome "passed"}}основной сценарий подтверждён{{else if eq $f.TestVerdict.Outcome "defects"}}найдены дефекты{{else}}работа не подтверждена{{end}} · <a href="{{runPath $f.TestRun.Kind $f.TestRun.ID}}">сессия #{{$f.TestRun.ID}}</a></span></summary>
+  {{range $f.TestVerdict.Why}}<div class="alert alert-warning small">{{.}}</div>{{end}}
+  {{template "test-checks" $f.Test}}
+  </details>
+</section>
+{{end}}
+
+{{if $f.Plan}}
+<section class="card" id="plan">
+  <details class="section"{{if not $f.ReviewRun}} open{{end}}>
+    <summary><h2 class="inline-h2">План</h2> <span class="small muted">версия {{$f.Plan.Version}} · {{if eq $f.Plan.Author "user"}}ваша правка{{else}}агент{{end}} · {{when $f.Plan.CreatedAt}}</span></summary>
+    <div class="summary" id="plan-view">{{md $f.Plan.Body $.Blob ""}}</div>
+    {{if and (ne $f.State "cancelled") (ne $f.Workflow.Stage "plan")}}
+    <button class="btn btn-sm" onclick="document.getElementById('plan-edit').hidden = false; document.getElementById('plan-view').hidden = true; this.hidden = true">Изменить план</button>
+    <form id="plan-edit" hidden onsubmit="return processForm(event, '{{$id}}', 'plan')">
+      <textarea name="text" rows="22" class="mono" style="width:100%">{{$f.Plan.Body}}</textarea>
+      <div class="actions left"><button type="submit" class="btn btn-primary btn-sm tip" data-tip="Реализация, ревью и проверка на стенде пройдут заново по новому плану">Сохранить и переделать по нему</button><button type="button" class="btn btn-sm btn-link" onclick="reload()">Отмена</button></div>
+    </form>{{end}}
+    {{if gt (len $f.Plans) 1}}<details class="section"><summary class="small">Прошлые версии ({{pred (len $f.Plans)}})</summary>
+      {{range $i, $p := $f.Plans}}{{if $i}}<details class="section"><summary class="small">версия {{$p.Version}} · {{if eq $p.Author "user"}}ваша правка{{else}}агент{{end}} · {{$p.Reason}}</summary>{{md $p.Body $.Blob ""}}</details>{{end}}{{end}}</details>{{end}}
+  </details>
+</section>
+{{end}}
+{{end}}
+
+{{define "test-checks"}}
+{{if .Checks}}<table class="table compact checks"><thead><tr><th>Проверка</th><th>Ожидалось</th><th>Получено</th><th>Итог</th></tr></thead><tbody>
+  {{range .Checks}}<tr><td>{{.Scenario}}<div class="small muted">{{checkType .Type}}</div></td><td>{{.Expected}}</td><td>{{.Actual}}{{if .Evidence}}<details class="fix"><summary class="small">подтверждение</summary><pre class="log">{{.Evidence}}</pre></details>{{end}}</td>
+    <td class="nowrap">{{if eq .Status "passed"}}<span class="state state-success"><span class="glyph">✓</span> прошла</span>{{else if .Defect}}<span class="state state-danger"><span class="glyph">✕</span> дефект</span>{{else}}<span class="state state-warning"><span class="glyph">⚠</span> не проверено</span><div class="small muted">{{causeLabel .Cause}}</div>{{end}}</td></tr>{{end}}
+</tbody></table>{{end}}
+<p class="small muted">{{if .VersionConfirmed}}✓ на стенде актуальная версия{{else}}⚠ версия на стенде не подтверждена{{end}}{{if .VersionEvidence}}: {{.VersionEvidence}}{{end}}</p>
+{{end}}
+
+{{define "wf-steer"}}
+{{$f := .Flow}}{{$id := .Issue.ID}}
+{{if ne $f.State "cancelled"}}
+<section class="card" id="add-context">
+  <div class="card-head"><h2>{{if eq $f.State "done"}}Доработать{{else}}Добавить требование{{end}}</h2></div>
+  <form onsubmit="return processForm(event, '{{$id}}', '{{if eq $f.State "done"}}rework{{else}}context{{end}}')">
+    <textarea name="text" rows="3" maxlength="8000" style="width:100%" required placeholder="{{if eq $f.State "done"}}Что переделать. Реализация, ревью и стенд пройдут заново.{{else}}Что ещё учесть: контекст, ограничение, новое требование.{{end}}"></textarea>
+    <div class="actions left">
+      {{if ne $f.State "done"}}<label class="small">Как учесть <select name="from"><option value="">передать следующим этапам</option>{{if $f.Plan}}<option value="implement">переделать с реализации</option>{{end}}<option value="plan">перепланировать</option></select></label>{{end}}
+      <button type="submit" class="btn btn-sm btn-primary">{{if eq $f.State "done"}}Отправить на доработку{{else}}Добавить{{end}}</button>
+    </div>
+  </form>
+</section>
+{{end}}
+<section class="card" id="flow-history">
+  <details class="section"><summary><h2 class="inline-h2">История процесса</h2> <span class="small muted">событий: {{len $f.Events}}</span></summary>
+  <table class="table compact fit"><tbody>
+    {{range $f.Events}}<tr><td class="small muted nowrap">{{when .At}}</td><td class="small nowrap">{{stageName .Stage}}</td><td class="small nowrap">{{if eq .Actor "user"}}вы{{else if eq .Actor "agent"}}агент{{else}}dashboard{{end}}</td>
+      <td><span class="{{if eq .Kind "error"}}text-danger{{end}}">{{.Title}}</span>{{if .RunID}} <a class="small" href="/run/{{deref .RunID}}">#{{deref .RunID}}</a>{{end}}{{if .Detail}}<div class="small muted prewrap">{{.Detail}}</div>{{end}}</td></tr>{{end}}
+  </tbody></table></details>
+</section>
+{{end}}

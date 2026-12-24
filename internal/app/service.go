@@ -77,6 +77,9 @@ type core struct {
 	username  string                          // GitLab username, cached once known (CurrentUser)
 	userTried time.Time                       // last lookup attempt
 	userMu    sync.Mutex                      // guards username/userTried
+	flows     map[int64]*sync.Mutex           // one lock per task process (lockWorkflow)
+	standMu   sync.Mutex                      // «is the stand free» and starting a stand run are one step
+	stopping  bool                            // Shutdown has begun: nothing new is started
 	wg        sync.WaitGroup
 }
 
@@ -298,10 +301,14 @@ func (s *Service) SkillCandidates() []skill.Skill {
 	return skill.NewWithNames(s.Settings.ProjectRoot, nil).Candidates()
 }
 
+// interruptedPrefix starts the error of a run cut short by a restart of the dashboard.
+const interruptedPrefix = "Interrupted"
+
 // Recover marks runs interrupted by a restart as failed and backfills token counters of old runs. Runs that were
 // still waiting in the queue never started: they are kept (ResumeQueue launches them again).
 func (s *Service) Recover() int64 {
-	n, _ := s.DB.FailStaleRuns("Interrupted: the dashboard was restarted while this run was active")
+	s.stopLeftAgents()
+	n, _ := s.DB.FailStaleRuns(interruptedPrefix + ": the dashboard was restarted while this run was active")
 	s.backfillTokens()
 	return n
 }
@@ -354,6 +361,7 @@ func (s *Service) backfillTokens() {
 // Shutdown cancels active runs and waits briefly for workers.
 func (s *Service) Shutdown() {
 	s.mu.Lock()
+	s.stopping = true
 	for _, cancel := range s.cancels {
 		cancel()
 	}
@@ -1549,6 +1557,9 @@ func (s *Service) StartStandTestIssue(issueID int64, runnerName, notes, branch s
 	if s.StandSkill() == nil && s.SkillFor(db.KindStandTest) == nil {
 		return 0, userErr("the project has no stand skill: add .claude/skills/<name>/SKILL.md describing how to reach the stand (or set STAND_SKILL / SKILL_STAND_TEST)")
 	}
+	if err := s.workflowRuns(issueID); err != nil {
+		return 0, err
+	}
 	if active, _ := s.DB.ActiveRunForIssue(issueID); active != nil {
 		return 0, userErr("a run for this issue is already queued or running (#%d)", active.ID)
 	}
@@ -1744,6 +1755,9 @@ func (s *Service) StartPlan(issueID int64, runnerName, notes string, continueRun
 	if _, err := s.requireRoot(); err != nil {
 		return 0, err
 	}
+	if err := s.workflowRuns(issueID); err != nil {
+		return 0, err
+	}
 	if active, _ := s.DB.ActiveRunForIssue(issueID); active != nil {
 		return 0, userErr("a run for this issue is already queued or running (#%d)", active.ID)
 	}
@@ -1780,6 +1794,9 @@ func (s *Service) StartImplement(issueID int64, runnerName, notes, branch string
 	if _, err := s.requireRoot(); err != nil {
 		return 0, err
 	}
+	if err := s.workflowRuns(issueID); err != nil {
+		return 0, err
+	}
 	if active, _ := s.DB.ActiveRunForIssue(issueID); active != nil {
 		return 0, userErr("a run for this issue is already queued or running (#%d)", active.ID)
 	}
@@ -1791,8 +1808,8 @@ func (s *Service) StartImplement(issueID int64, runnerName, notes, branch string
 	if branch == "" {
 		branch = s.IssueBranch(issue)
 	}
-	if strings.ContainsAny(branch, " \t~^:?*[\\") || strings.HasPrefix(branch, "-") {
-		return 0, userErr("invalid branch name %q", branch)
+	if err := validBranch(branch); err != nil {
+		return 0, err
 	}
 	if err := s.branchFree(branch); err != nil {
 		return 0, err
@@ -1813,7 +1830,7 @@ func (s *Service) StartImplement(issueID int64, runnerName, notes, branch string
 }
 
 func (s *Service) enqueue(run db.Run) (int64, error) {
-	id, err := s.DB.CreateRun(run)
+	id, err := s.createRun(run)
 	if err != nil {
 		var active *db.ActiveRunError
 		if errors.As(err, &active) {
@@ -1821,20 +1838,31 @@ func (s *Service) enqueue(run db.Run) (int64, error) {
 		}
 		return 0, err
 	}
-	if s.ProjectID != 0 {
-		_ = s.DB.SetRunProject(id, &s.ProjectID)
-	}
 	s.launch(id)
 	return id, nil
+}
+
+// createRun stores a queued run of the service's project; launch starts it.
+func (s *Service) createRun(run db.Run) (int64, error) {
+	id, err := s.DB.CreateRun(run)
+	if err == nil && s.ProjectID != 0 {
+		_ = s.DB.SetRunProject(id, &s.ProjectID)
+	}
+	return id, err
 }
 
 // launch runs a queued run in the background, respecting RUN_CONCURRENCY.
 func (s *Service) launch(id int64) {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.mu.Lock()
+	if s.stopping { // stays in the queue, the next start launches it (ResumeQueue)
+		s.mu.Unlock()
+		cancel()
+		return
+	}
 	s.cancels[id] = cancel
-	s.mu.Unlock()
 	s.wg.Add(1)
+	s.mu.Unlock()
 	go func() {
 		defer s.wg.Done()
 		defer func() {
@@ -1878,6 +1906,7 @@ func (s *Service) Answer(runID int64, answers map[int64]string) error {
 	if err := s.DB.UpdateRun(runID, map[string]any{"status": db.StatusQueued, "progress": "", "error": ""}); err != nil {
 		return err
 	}
+	s.noteAnswers(run, pending, answers)
 	s.launch(runID)
 	return nil
 }
@@ -1893,6 +1922,9 @@ func (s *Service) Retry(runID int64) (int64, error) {
 	}
 	if run.Active() {
 		return 0, userErr("the run is still active")
+	}
+	if run.WorkflowStepID != nil && run.IssueID != nil {
+		return s.retryStage(run)
 	}
 	switch run.Kind {
 	case db.KindReviewQuick, db.KindReviewFull, db.KindReviewVerify:
@@ -1954,8 +1986,19 @@ func (s *Service) Retry(runID int64) (int64, error) {
 	return 0, userErr("cannot retry a %s run", run.Kind)
 }
 
-// Cancel stops a queued/running run.
+// Cancel stops a queued/running run. Stopping the current stage of a task's process pauses the process: otherwise it
+// would start the stage again.
 func (s *Service) Cancel(runID int64) bool {
+	if run, _ := s.DB.GetRun(runID); run != nil && run.Active() && run.WorkflowStepID != nil && run.IssueID != nil {
+		if s.stopStage(*run.IssueID, runID) == nil {
+			return true
+		}
+	}
+	return s.cancelRun(runID)
+}
+
+// cancelRun stops one run and nothing else.
+func (s *Service) cancelRun(runID int64) bool {
 	run, _ := s.DB.GetRun(runID)
 	if run == nil || !run.Active() {
 		return false
@@ -2008,8 +2051,9 @@ func (s *Service) execute(ctx context.Context, runID int64) {
 		_ = s.DB.UpdateRun(runID, map[string]any{"status": db.StatusCancelled, "error": "Cancelled before start", "finished_at": db.Now()})
 		return
 	}
-	defer s.notifyFinished(runID) // Telegram: done, failed, or stopped with questions
-	defer s.stageAfterRun(runID)  // a task's stored stage follows its runs
+	defer s.notifyFinished(runID)   // Telegram: done, failed, or stopped with questions
+	defer s.workflowAfterRun(runID) // the task's process goes on to its next stage
+	defer s.stageAfterRun(runID)    // a task's stored stage follows its runs
 	r, _, err := s.pickRunner(run.Runner)
 	if err != nil {
 		s.fail(runID, err.Error())
@@ -2061,6 +2105,9 @@ func (s *Service) execute(ctx context.Context, runID int64) {
 		Session: func(id string) {
 			_ = s.DB.UpdateRun(runID, map[string]any{"session_id": id})
 		},
+		Started: func(pid int) {
+			_ = s.DB.UpdateRun(runID, map[string]any{"agent_pid": pid})
+		},
 		// Tokens grow on the run page while the agent works; counters of earlier stages of the run are kept.
 		Usage: func(u runner.Usage) {
 			_ = s.DB.UpdateRun(runID, map[string]any{"input_tokens": run.InputTokens + u.Input, "output_tokens": run.OutputTokens + u.Output,
@@ -2086,6 +2133,14 @@ func (s *Service) execute(ctx context.Context, runID int64) {
 
 	switch run.Kind {
 	case db.KindReviewQuick, db.KindReviewFull, db.KindReviewVerify:
+		if run.MRID == nil { // a stage of a task's process: the branch is reviewed, there is no MR yet
+			var err error
+			if previous, err = s.prepareTaskReview(ctx, run, &req, sk, logln); err != nil {
+				s.prepareFailed(ctx, runID, err)
+				return
+			}
+			break
+		}
 		mr, _ := s.DB.GetMR(*run.MRID)
 		if mr == nil {
 			s.fail(runID, "merge request disappeared")
@@ -2312,7 +2367,9 @@ func (s *Service) execute(ctx context.Context, runID int64) {
 		}
 		req.Dir, req.Mode, req.ProtectDirs = path, runner.ModeEdit, nil
 		if issue != nil {
-			req.Prompt, req.Schema = prompts.StandTestIssue(s.promptIssue(issue), run.Notes, run.Branch, s.Settings.BaseBranch, stand, sk), prompts.StandSchema
+			pi := s.promptIssue(issue)
+			pi.Brief = s.workflowBrief(run)
+			req.Prompt, req.Schema = prompts.StandTestIssue(pi, run.Notes, run.Branch, s.Settings.BaseBranch, stand, sk), prompts.StandSchema
 			req.SessionName = fmt.Sprintf("stand-test #%d run %d", issue.IID, runID)
 		} else {
 			req.Prompt, req.Schema = prompts.StandTest(promptMR(mr), run.Notes, firstOf(mr.TargetBranch, s.Settings.BaseBranch), stand, sk), prompts.StandSchema
@@ -2340,6 +2397,7 @@ func (s *Service) execute(ctx context.Context, runID int64) {
 			return
 		}
 		pi := s.promptIssue(issue)
+		pi.Brief = s.workflowBrief(run)
 		// Every stage of a task works in the task's worktree (G1): created from a fresh origin/<base> by the first
 		// run of any kind, reused by the next ones. Runs from before 0.32 without a branch get the task's branch.
 		if run.Branch == "" {
@@ -2396,14 +2454,18 @@ func (s *Service) execute(ctx context.Context, runID int64) {
 	} else if run.ContinueRunID != nil {
 		if prev, _ := s.DB.GetRun(*run.ContinueRunID); prev != nil && prev.SessionID != "" {
 			req.ResumeSessionID, req.Agent = prev.SessionID, ""
-			req.Prompt = prompts.Continued(prev.Kind) + req.Prompt
+			if prev.WorkflowStepID != nil && prev.Kind == run.Kind && prev.Status != db.StatusDone {
+				req.Prompt = prompts.Interrupted() + req.Prompt
+			} else {
+				req.Prompt = prompts.Continued(prev.Kind) + req.Prompt
+			}
 			// Claude Code keeps sessions per working directory: continue where the session was started.
 			if prev.WorkDir != "" && prev.WorkDir != req.Dir && dirExists(prev.WorkDir) {
 				req.Dir = prev.WorkDir
 				req.ProtectDirs = protectDirs(s.Settings.ProjectRoot, req.Dir)
 				logln("running in " + prev.WorkDir + " where session #" + fmt.Sprint(prev.ID) + " lives")
 			}
-			logln(fmt.Sprintf("continuing agent session of run #%d (chosen by the developer)", prev.ID))
+			logln(fmt.Sprintf("continuing agent session of run #%d", prev.ID))
 		}
 	}
 
@@ -2719,21 +2781,10 @@ func (s *Service) ExportPlan(runID int64) (string, error) {
 
 // planMarkdown renders a plan result as a markdown document in the project's plan-file style.
 func planMarkdown(run *db.Run, issue *db.Issue) string {
-	var plan struct {
-		Summary string   `json:"summary"`
-		Steps   []string `json:"steps"`
-		Files   []struct {
-			Path   string `json:"path"`
-			Change string `json:"change"`
-		} `json:"files"`
-		Risks     []string `json:"risks"`
-		Questions []string `json:"questions"`
-		Estimate  string   `json:"estimate"`
-	}
-	_ = json.Unmarshal([]byte(run.ResultJSON), &plan)
+	plan := taskPlanOf(run)
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s — %s\n\n", issue.Ref(), issue.Title)
-	fmt.Fprintf(&b, "- Задача: %s\n- Исследование: mr-review, сессия #%d, агент %s", issue.WebURL, run.ID, run.Runner)
+	fmt.Fprintf(&b, "- Задача: %s\n- Исследование: mr-review, сессия #%d, агент %s", firstOf(issue.WebURL, issue.Ref()), run.ID, run.Runner)
 	if run.SkillIdentifier != "" {
 		fmt.Fprintf(&b, ", skill %s", run.SkillIdentifier)
 	}
@@ -2744,29 +2795,7 @@ func planMarkdown(run *db.Run, issue *db.Issue) string {
 	if strings.TrimSpace(run.Notes) != "" {
 		fmt.Fprintf(&b, "\n## Указания разработчика\n\n%s\n", strings.TrimSpace(run.Notes))
 	}
-	fmt.Fprintf(&b, "\n## Суть\n\n%s\n\n## Шаги\n\n", strings.TrimSpace(plan.Summary))
-	for i, step := range plan.Steps {
-		fmt.Fprintf(&b, "%d. %s\n", i+1, step)
-	}
-	if len(plan.Files) > 0 {
-		b.WriteString("\n## Файлы\n\n| Файл | Что меняется |\n|---|---|\n")
-		for _, f := range plan.Files {
-			fmt.Fprintf(&b, "| `%s` | %s |\n", f.Path, strings.ReplaceAll(f.Change, "|", "\\|"))
-		}
-	}
-	if len(plan.Risks) > 0 {
-		b.WriteString("\n## Риски\n\n")
-		for _, r := range plan.Risks {
-			fmt.Fprintf(&b, "- %s\n", r)
-		}
-	}
-	if len(plan.Questions) > 0 {
-		b.WriteString("\n## Открытые вопросы\n\n")
-		for _, q := range plan.Questions {
-			fmt.Fprintf(&b, "- %s\n", q)
-		}
-	}
-	return b.String()
+	return b.String() + "\n" + plan.body()
 }
 
 // reviewResult mirrors prompts.ReviewSchema / VerifySchema.
@@ -2862,6 +2891,9 @@ func (s *Service) store(run *db.Run, structured json.RawMessage, previous []db.F
 		}
 		_ = json.Unmarshal(structured, &generic)
 		fields["summary"] = generic.Summary
+		if run.Kind == db.KindImplement {
+			s.storeFixResults(run, implementReportOf(&db.Run{ResultJSON: string(structured)}))
+		}
 		if run.Kind == db.KindThreadCheck {
 			fields["verdict"] = generic.Verdict
 		}
@@ -2872,7 +2904,7 @@ func (s *Service) store(run *db.Run, structured json.RawMessage, previous []db.F
 		return err
 	}
 	fields["summary"], fields["verdict"] = res.Summary, res.Verdict
-	if res.ReviewedSHA != "" {
+	if res.ReviewedSHA != "" && run.MRID != nil { // the head of a task branch is known, the agent's word is not needed
 		fields["head_sha"] = res.ReviewedSHA
 	}
 	var findings []db.Finding
@@ -3429,6 +3461,9 @@ func (s *Service) MRDraftFor(run *db.Run, issue *db.Issue) MRDraft {
 		SelfReview string   `json:"self_review"`
 	}
 	_ = json.Unmarshal([]byte(run.ResultJSON), &report)
+	if first := s.firstImplementation(run); first != nil { // a later round only tells about its fixes
+		report.Summary = implementReportOf(first).Summary
+	}
 	var b strings.Builder
 	if issue != nil && !issue.Local() {
 		fmt.Fprintf(&b, "Closes %s\n\n", issue.WebURL)
@@ -3481,6 +3516,11 @@ func (s *Service) editRun(runID int64) (*db.Run, error) {
 	}
 	if run.Active() {
 		return nil, userErr("the run is still active")
+	}
+	if run.IssueID != nil {
+		if err := s.workflowRuns(*run.IssueID); err != nil {
+			return nil, err
+		}
 	}
 	if s.Worktrees == nil || !s.Worktrees.Exists(run.WorkDir) {
 		return nil, userErr("the worktree no longer exists")

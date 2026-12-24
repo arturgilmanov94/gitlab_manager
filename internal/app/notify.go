@@ -127,6 +127,8 @@ func (s *Service) notifyFinished(runID int64) {
 		return
 	}
 	switch {
+	case run.WorkflowStepID != nil && run.Status != db.StatusWaiting:
+		// The process tells when the task is ready or needs a decision; a stage in between is not news.
 	case run.Status == db.StatusDone:
 		s.notifyRun(runID, "done", "")
 	case run.Status == db.StatusFailed:

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os/exec"
 	"time"
 )
 
@@ -76,6 +77,7 @@ type Request struct {
 	Event           func(ev ToolEvent)   // optional: every tool call, for the structured timeline
 	Context         func(c ContextUsage) // optional: context window fill after every turn of the main agent
 	Session         func(id string)      // optional: the agent session id as soon as the agent reports it (before the end)
+	Started         func(pid int)        // optional: the agent process is running (a crash of the dashboard may leave it behind)
 	Usage           func(u Usage)        // optional: tokens used so far, after every turn (main agent and subagents)
 }
 
@@ -133,6 +135,23 @@ type Runner interface {
 	Name() string
 	Detect() (path, version string, ok bool)
 	Run(ctx context.Context, req Request) (*Result, error)
+}
+
+// startAgent starts the agent process and reports its pid.
+func startAgent(cmd *exec.Cmd, req Request) error {
+	err := cmd.Start()
+	if err == nil && req.Started != nil {
+		req.Started(cmd.Process.Pid)
+	}
+	return err
+}
+
+// runAgent is cmd.Run with the pid reported.
+func runAgent(cmd *exec.Cmd, req Request) error {
+	if err := startAgent(cmd, req); err != nil {
+		return err
+	}
+	return cmd.Wait()
 }
 
 // Info describes an available runner for the UI.

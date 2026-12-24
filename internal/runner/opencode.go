@@ -406,7 +406,7 @@ func (o *OpenCode) Run(ctx context.Context, req Request) (*Result, error) {
 	}
 	logf(req.Log, "$ cwd=%s\n$ %s %s\n--- prompt ---\n%s\n--- end prompt ---\n", req.Dir, o.Bin, quoteArgs(args), prompt)
 	started := time.Now()
-	if err := cmd.Start(); err != nil {
+	if err := startAgent(cmd, req); err != nil {
 		return nil, fmt.Errorf("opencode failed to start: %w", err)
 	}
 	st := &openCodeStream{req: req}

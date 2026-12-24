@@ -592,6 +592,7 @@ type Run struct {
 	BaseRunID        *int64
 	ContinueRunID    *int64 // run whose agent session this one continues (developer's choice); nil = new chat
 	FindingID        *int64 // verify_finding runs: the finding being re-examined
+	WorkflowStepID   *int64 // the step of a task's process this run works on; nil = started by hand
 	Mode             string // plan runs: "" = task plan, "bug" = bug analysis (expected/actual, root cause, fix)
 	SelectionJSON    string // fix_findings runs: {"findings":[ids],"discussions":[ids]} chosen by the developer
 	HeadSHA          string
@@ -673,12 +674,12 @@ func (r Run) IsEdit() bool {
 	return r.Kind == KindImplement || r.Kind == KindFixComments || r.Kind == KindStandTest || r.Kind == KindCIFix || r.Kind == KindFixFindings
 }
 
-const runColumns = "id, kind, mr_id, issue_id, base_run_id, head_sha, status, runner, model, skill_identifier, notes, prompt, summary, verdict, result_json, raw_result, error, log_path, session_id, work_dir, branch, cost_usd, duration_ms, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, created_at, started_at, finished_at, progress, denials_json, plan_path, continue_run_id, finding_id, mode, selection_json, context_tokens, context_window, requested_model, project_id"
+const runColumns = "id, kind, mr_id, issue_id, base_run_id, head_sha, status, runner, model, skill_identifier, notes, prompt, summary, verdict, result_json, raw_result, error, log_path, session_id, work_dir, branch, cost_usd, duration_ms, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, created_at, started_at, finished_at, progress, denials_json, plan_path, continue_run_id, finding_id, mode, selection_json, context_tokens, context_window, requested_model, project_id, workflow_step_id"
 
 func scanRun(s scanner) (*Run, error) {
 	var r Run
-	var mrID, issueID, baseID, contID, findingID sql.NullInt64
-	err := s.Scan(&r.ID, &r.Kind, &mrID, &issueID, &baseID, &r.HeadSHA, &r.Status, &r.Runner, &r.Model, &r.SkillIdentifier, &r.Notes, &r.Prompt, &r.Summary, &r.Verdict, &r.ResultJSON, &r.RawResult, &r.Error, &r.LogPath, &r.SessionID, &r.WorkDir, &r.Branch, &r.CostUSD, &r.DurationMs, &r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheWriteTokens, &r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.Progress, &r.DenialsJSON, &r.PlanPath, &contID, &findingID, &r.Mode, &r.SelectionJSON, &r.ContextTokens, &r.ContextWindow, &r.RequestedModel, (*intOrNull)(&r.ProjectID))
+	var mrID, issueID, baseID, contID, findingID, stepID sql.NullInt64
+	err := s.Scan(&r.ID, &r.Kind, &mrID, &issueID, &baseID, &r.HeadSHA, &r.Status, &r.Runner, &r.Model, &r.SkillIdentifier, &r.Notes, &r.Prompt, &r.Summary, &r.Verdict, &r.ResultJSON, &r.RawResult, &r.Error, &r.LogPath, &r.SessionID, &r.WorkDir, &r.Branch, &r.CostUSD, &r.DurationMs, &r.InputTokens, &r.OutputTokens, &r.CacheReadTokens, &r.CacheWriteTokens, &r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.Progress, &r.DenialsJSON, &r.PlanPath, &contID, &findingID, &r.Mode, &r.SelectionJSON, &r.ContextTokens, &r.ContextWindow, &r.RequestedModel, (*intOrNull)(&r.ProjectID), &stepID)
 	if err != nil {
 		return nil, err
 	}
@@ -687,6 +688,9 @@ func scanRun(s scanner) (*Run, error) {
 	}
 	if findingID.Valid {
 		r.FindingID = &findingID.Int64
+	}
+	if stepID.Valid {
+		r.WorkflowStepID = &stepID.Int64
 	}
 	if mrID.Valid {
 		r.MRID = &mrID.Int64
@@ -739,9 +743,9 @@ func (d *DB) CreateRun(r Run) (int64, error) {
 		return 0, &ActiveRunError{active}
 	}
 	res, err := tx.Exec(`
-		INSERT INTO runs (kind, mr_id, issue_id, base_run_id, continue_run_id, finding_id, head_sha, status, runner, model, requested_model, skill_identifier, notes, work_dir, branch, mode, selection_json, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.Kind, nullInt(r.MRID), nullInt(r.IssueID), nullInt(r.BaseRunID), nullInt(r.ContinueRunID), nullInt(r.FindingID), r.HeadSHA, r.Runner, r.Model, r.RequestedModel, r.SkillIdentifier, r.Notes, r.WorkDir, r.Branch, r.Mode, r.SelectionJSON, Now())
+		INSERT INTO runs (kind, mr_id, issue_id, base_run_id, continue_run_id, finding_id, head_sha, status, runner, model, requested_model, skill_identifier, notes, work_dir, branch, mode, selection_json, workflow_step_id, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.Kind, nullInt(r.MRID), nullInt(r.IssueID), nullInt(r.BaseRunID), nullInt(r.ContinueRunID), nullInt(r.FindingID), r.HeadSHA, r.Runner, r.Model, r.RequestedModel, r.SkillIdentifier, r.Notes, r.WorkDir, r.Branch, r.Mode, r.SelectionJSON, nullInt(r.WorkflowStepID), Now())
 	if err != nil {
 		return 0, err
 	}
@@ -814,8 +818,8 @@ func (d *DB) listRuns(where string, arg any) ([]RunSummary, error) {
 	var out []RunSummary
 	for rows.Next() {
 		var s RunSummary
-		var mrID, issueID, baseID, contID, findingID sql.NullInt64
-		if err := rows.Scan(&s.ID, &s.Kind, &mrID, &issueID, &baseID, &s.HeadSHA, &s.Status, &s.Runner, &s.Model, &s.SkillIdentifier, &s.Notes, &s.Prompt, &s.Summary, &s.Verdict, &s.ResultJSON, &s.RawResult, &s.Error, &s.LogPath, &s.SessionID, &s.WorkDir, &s.Branch, &s.CostUSD, &s.DurationMs, &s.InputTokens, &s.OutputTokens, &s.CacheReadTokens, &s.CacheWriteTokens, &s.CreatedAt, &s.StartedAt, &s.FinishedAt, &s.Progress, &s.DenialsJSON, &s.PlanPath, &contID, &findingID, &s.Mode, &s.SelectionJSON, &s.ContextTokens, &s.ContextWindow, &s.RequestedModel, (*intOrNull)(&s.ProjectID), &s.OpenFindings, &s.TotalFindings); err != nil {
+		var mrID, issueID, baseID, contID, findingID, stepID sql.NullInt64
+		if err := rows.Scan(&s.ID, &s.Kind, &mrID, &issueID, &baseID, &s.HeadSHA, &s.Status, &s.Runner, &s.Model, &s.SkillIdentifier, &s.Notes, &s.Prompt, &s.Summary, &s.Verdict, &s.ResultJSON, &s.RawResult, &s.Error, &s.LogPath, &s.SessionID, &s.WorkDir, &s.Branch, &s.CostUSD, &s.DurationMs, &s.InputTokens, &s.OutputTokens, &s.CacheReadTokens, &s.CacheWriteTokens, &s.CreatedAt, &s.StartedAt, &s.FinishedAt, &s.Progress, &s.DenialsJSON, &s.PlanPath, &contID, &findingID, &s.Mode, &s.SelectionJSON, &s.ContextTokens, &s.ContextWindow, &s.RequestedModel, (*intOrNull)(&s.ProjectID), &stepID, &s.OpenFindings, &s.TotalFindings); err != nil {
 			return nil, err
 		}
 		if contID.Valid {
@@ -823,6 +827,9 @@ func (d *DB) listRuns(where string, arg any) ([]RunSummary, error) {
 		}
 		if findingID.Valid {
 			s.FindingID = &findingID.Int64
+		}
+		if stepID.Valid {
+			s.WorkflowStepID = &stepID.Int64
 		}
 		if mrID.Valid {
 			s.MRID = &mrID.Int64
@@ -924,9 +931,9 @@ func (d *DB) ListRuns(limit int) ([]RunListItem, error) {
 	var out []RunListItem
 	for rows.Next() {
 		var s RunListItem
-		var mrID, issueID, baseID, contID, findingID sql.NullInt64
+		var mrID, issueID, baseID, contID, findingID, stepID sql.NullInt64
 		var mrProject, issueProject string
-		if err := rows.Scan(&s.ID, &s.Kind, &mrID, &issueID, &baseID, &s.HeadSHA, &s.Status, &s.Runner, &s.Model, &s.SkillIdentifier, &s.Notes, &s.Prompt, &s.Summary, &s.Verdict, &s.ResultJSON, &s.RawResult, &s.Error, &s.LogPath, &s.SessionID, &s.WorkDir, &s.Branch, &s.CostUSD, &s.DurationMs, &s.InputTokens, &s.OutputTokens, &s.CacheReadTokens, &s.CacheWriteTokens, &s.CreatedAt, &s.StartedAt, &s.FinishedAt, &s.Progress, &s.DenialsJSON, &s.PlanPath, &contID, &findingID, &s.Mode, &s.SelectionJSON, &s.ContextTokens, &s.ContextWindow, &s.RequestedModel, (*intOrNull)(&s.ProjectID), &s.OpenFindings, &s.TotalFindings,
+		if err := rows.Scan(&s.ID, &s.Kind, &mrID, &issueID, &baseID, &s.HeadSHA, &s.Status, &s.Runner, &s.Model, &s.SkillIdentifier, &s.Notes, &s.Prompt, &s.Summary, &s.Verdict, &s.ResultJSON, &s.RawResult, &s.Error, &s.LogPath, &s.SessionID, &s.WorkDir, &s.Branch, &s.CostUSD, &s.DurationMs, &s.InputTokens, &s.OutputTokens, &s.CacheReadTokens, &s.CacheWriteTokens, &s.CreatedAt, &s.StartedAt, &s.FinishedAt, &s.Progress, &s.DenialsJSON, &s.PlanPath, &contID, &findingID, &s.Mode, &s.SelectionJSON, &s.ContextTokens, &s.ContextWindow, &s.RequestedModel, (*intOrNull)(&s.ProjectID), &stepID, &s.OpenFindings, &s.TotalFindings,
 			&s.MRIID, &s.MRTitle, &s.MRWebURL, &mrProject, &s.IssueIID, &s.IssueTitle, &s.IssueWebURL, &issueProject); err != nil {
 			return nil, err
 		}
@@ -946,6 +953,9 @@ func (d *DB) ListRuns(limit int) ([]RunListItem, error) {
 		}
 		if findingID.Valid {
 			s.FindingID = &findingID.Int64
+		}
+		if stepID.Valid {
+			s.WorkflowStepID = &stepID.Int64
 		}
 		out = append(out, s)
 	}
@@ -1075,6 +1085,9 @@ func (d *DB) DataFingerprint(mrID int64) string {
 		_ = d.sql.QueryRow("SELECT COALESCE(group_concat(x, '|'), '') FROM (SELECT " + mrRow + " AS x FROM merge_requests ORDER BY id)").Scan(&mrs)
 		_ = d.sql.QueryRow(`SELECT COALESCE(group_concat(x, '|'), '') FROM (SELECT id || ':' || state || ':' || gitlab_updated_at || ':' || labels || ':' || title AS x
 			FROM issues ORDER BY id)`).Scan(&issues)
+		var flows string
+		_ = d.sql.QueryRow("SELECT COALESCE(group_concat(id || ':' || status || ':' || stage || ':' || updated_at, '|'), '') FROM workflows").Scan(&flows)
+		issues += "\x00" + flows
 		// Only the latest runs matter for the lists; the full history would make this grow without bound.
 		_ = d.sql.QueryRow("SELECT COALESCE(group_concat(x, '|'), '') FROM (SELECT " + runRow + " AS x FROM runs WHERE id > (SELECT COALESCE(MAX(id), 0) - 200 FROM runs) OR status IN " + activeStatuses + " ORDER BY id)").Scan(&runs)
 	}

@@ -73,6 +73,9 @@ type Settings struct {
 
 	BaseBranch     string
 	RunConcurrency int
+	// WorkflowMaxRounds is how many times in a row a review or a stand check may return a task to the implementation
+	// before its process stops and asks the developer (WORKFLOW_MAX_ROUNDS, default 3).
+	WorkflowMaxRounds int
 	// AutoSyncSec is how often (seconds) the running dashboard re-syncs MRs and issues from GitLab by itself
 	// (GITLAB_AUTO_SYNC_SEC, default 60; 0 = only by the button). Values below 15 are raised to 15.
 	AutoSyncSec int
@@ -302,6 +305,7 @@ func Load(baseDir string, env map[string]string, readEnvFile bool) *Settings {
 		GitLabIssueProjects:   splitList(get("GITLAB_ISSUE_PROJECTS")),
 		BaseBranch:            str("BASE_BRANCH", "develop"),
 		RunConcurrency:        num("RUN_CONCURRENCY", 4),
+		WorkflowMaxRounds:     num("WORKFLOW_MAX_ROUNDS", 3),
 		AutoSyncSec:           num("GITLAB_AUTO_SYNC_SEC", 60),
 		GitLabReachCheck:      boolean("GITLAB_REACH_CHECK", true),
 		HighlightLabels:       ParseHighlightLabels(str("HIGHLIGHT_LABELS", DefaultHighlightLabels)),
@@ -315,6 +319,9 @@ func Load(baseDir string, env map[string]string, readEnvFile bool) *Settings {
 	}
 	if s.RunConcurrency < 1 {
 		s.RunConcurrency = 1
+	}
+	if s.WorkflowMaxRounds < 1 {
+		s.WorkflowMaxRounds = 1
 	}
 	if s.RemoteAccess && IsLoopbackHost(s.Host) {
 		s.Host = "0.0.0.0" // reachable from the phone; HOST set to a specific address is kept
