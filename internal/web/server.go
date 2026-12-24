@@ -156,8 +156,7 @@ func New(svc *app.Service, version string, runners []runner.Runner) (*Server, er
 		},
 		"errorTitle": errorTitle,
 		"md":         renderMarkdown,
-		"noteText":   noteText,
-		"note":       renderNote,
+		"gitlab":     renderGitLab,
 		"stageLabel": db.StageLabel,
 		"stageName": func(stage string) string {
 			if stage == "" {
@@ -336,6 +335,7 @@ func (s *Server) routes() {
 		http.Redirect(w, r, runPath(run.Kind, run.ID)+fragment(r), http.StatusMovedPermanently)
 	})
 	s.mux.HandleFunc("GET /run/{id}/log", s.runLog)
+	s.mux.HandleFunc("GET /gitlab-upload/{secret}/{name}", s.gitlabUpload)
 
 	s.mux.HandleFunc("GET /api/usage", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": true, "poll_min": s.svc.Settings.UsagePollMin, "agents": s.svc.UsageSnapshots()})
@@ -1320,13 +1320,13 @@ func (s *Server) runPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	svc := s.svc.ForRun(run.ID) // skills, worktrees and review directories of the object's project
-	data := map[string]any{"Base": s.base(r, "runs", fmt.Sprintf("Run #%d", run.ID)), "Run": run, "Blob": "", "SHA": run.HeadSHA,
+	data := map[string]any{"Base": s.base(r, "runs", fmt.Sprintf("Run #%d", run.ID)), "Run": run, "Blob": "", "WebURL": "", "SHA": run.HeadSHA,
 		"MR": (*db.MergeRequest)(nil)} // typed: a review of a task branch has findings and no MR
 	if run.MRID != nil {
 		mr, _ := svc.DB.GetMR(*run.MRID)
 		data["MR"] = mr
 		if mr != nil {
-			data["Blob"] = blobBase(mr.WebURL)
+			data["Blob"], data["WebURL"] = blobBase(mr.WebURL), mr.WebURL
 			data["Tasks"] = taskRefs(svc, svc.IssuesOfMR(mr)...)
 		}
 	}

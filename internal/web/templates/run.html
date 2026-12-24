@@ -140,7 +140,7 @@
 <section class="card">
   <div class="card-head"><h2>Тред</h2>{{if .MR}}<a class="small" href="{{mrPath .MR.ID}}#discussions">все обсуждения MR</a>{{end}}</div>
   <p class="small"><b>@{{.Thread.Author}}</b> · {{if .Thread.File}}<span class="mono">{{.Thread.File}}{{if .Thread.Line}}:{{.Thread.Line}}{{end}}</span>{{else}}к MR целиком{{end}}</p>
-  {{range .Thread.People}}<div class="note"><div class="note-head small"><b>@{{.Author}}</b> <span class="muted">· {{when .CreatedAt}}</span></div><div class="note-body">{{note .Body $.Blob $.SHA}}</div></div>{{end}}
+  {{range .Thread.People}}<div class="note"><div class="note-head small"><b>@{{.Author}}</b> <span class="muted">· {{when .CreatedAt}}</span></div><div class="note-body">{{gitlab .Body $.WebURL $.SHA}}</div></div>{{end}}
   {{with .Run.Notes}}<p class="small"><b>Ваш комментарий:</b> {{.}}</p>{{end}}
 </section>
 {{end}}

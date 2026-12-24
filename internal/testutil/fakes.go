@@ -415,6 +415,14 @@ func (f *FakeGitLab) MRVersionDiffs(ref gitlab.Ref, versionID int64) ([]gitlab.F
 	return []gitlab.FileDiff{{OldPath: "src/A.php", NewPath: "src/A.php", Diff: "@@ -8,2 +8,4 @@\n ctx\n+added\n+added too\n ctx\n"}}, nil
 }
 
+// Upload returns a PNG header, or HTML for a name that ends with .html.png.
+func (f *FakeGitLab) Upload(host, projectPath, secret, name string) ([]byte, error) {
+	if strings.HasSuffix(name, ".html.png") {
+		return []byte("<html><script>x</script>"), nil
+	}
+	return []byte("\x89PNG\r\n\x1a\n" + host + " " + projectPath + " " + secret + " " + name), nil
+}
+
 // RawFile returns a numbered canned file.
 func (f *FakeGitLab) RawFile(ref gitlab.Ref, path, sha string) (string, error) {
 	var b strings.Builder

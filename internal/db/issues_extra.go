@@ -117,3 +117,11 @@ func (d *DB) IssuesOfMR(host, projectPath string, iid int64) ([]Issue, error) {
 	}
 	return out, rows.Err()
 }
+
+// KnowsProject reports whether an issue or MR of a GitLab project is in the dashboard.
+func (d *DB) KnowsProject(host, projectPath string) bool {
+	var known bool
+	_ = d.sql.QueryRow(`SELECT EXISTS (SELECT 1 FROM issues WHERE gitlab_host = ? AND project_path = ?)
+		OR EXISTS (SELECT 1 FROM merge_requests WHERE gitlab_host = ? AND project_path = ?)`, host, projectPath, host, projectPath).Scan(&known)
+	return known
+}

@@ -164,7 +164,7 @@
     <textarea name="description" rows="6">{{.Issue.Description}}</textarea>
     <div class="inline"><button type="submit" class="btn btn-primary btn-sm">Сохранить</button><button type="button" class="btn btn-sm btn-link" onclick="reload()">Отмена</button></div>
   </form>{{end}}
-  <div class="description-md">{{if .Issue.Description}}{{md .Issue.Description (blobBase .Issue.WebURL) ""}}{{else}}<span class="muted">{{if .Issue.Local}}(без описания){{else}}(описание в GitLab пустое){{end}}</span>{{end}}</div>
+  <div class="description-md">{{if .Issue.Description}}{{gitlab .Issue.Description .Issue.WebURL ""}}{{else}}<span class="muted">{{if .Issue.Local}}(без описания){{else}}(описание в GitLab пустое){{end}}</span>{{end}}</div>
 </section>
 
 {{if .LinkedMRs}}
@@ -192,7 +192,7 @@
     {{range .Comments}}
     <div class="note">
       <div class="note-head small"><b>@{{.Author}}</b> <span class="muted">· {{when .CreatedAt}}</span></div>
-      <div class="note-body">{{note (noteText .Body $.Issue.WebURL) (blobBase $.Issue.WebURL) ""}}</div>
+      <div class="note-body">{{gitlab .Body $.Issue.WebURL ""}}</div>
     </div>
     {{end}}
   </details>

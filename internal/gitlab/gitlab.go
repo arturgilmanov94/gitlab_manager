@@ -154,6 +154,7 @@ type Client interface {
 	MRVersions(ref Ref) ([]Version, error)
 	MRVersionDiffs(ref Ref, versionID int64) ([]FileDiff, error)
 	RawFile(ref Ref, path, sha string) (string, error)
+	Upload(host, projectPath, secret, name string) ([]byte, error)
 	CreateDiscussion(ref Ref, body string, pos *Position) (int64, error)
 	CreateDraftNote(ref Ref, body string, pos *Position) (int64, error)
 	ReplyDiscussion(ref Ref, discussionID, body string) (int64, error)
@@ -431,6 +432,12 @@ func (g *Glab) APIRaw(host, path string) (string, error) {
 		return "", fmt.Errorf("glab api %s failed: %s", path, msg)
 	}
 	return stdout.String(), nil
+}
+
+// Upload returns a file attached to a description or a comment («/uploads/<secret>/<name>» in the text).
+func (g *Glab) Upload(host, projectPath, secret, name string) ([]byte, error) {
+	raw, err := g.APIRaw(host, fmt.Sprintf("projects/%s/uploads/%s/%s", url.PathEscape(projectPath), url.PathEscape(secret), url.PathEscape(name)))
+	return []byte(raw), err
 }
 
 // Compare returns commits and line counts between two SHAs (what changed since the last review).
