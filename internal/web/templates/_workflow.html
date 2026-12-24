@@ -30,9 +30,11 @@
   </ol>
   {{if $f.MRURL}}<div class="alert alert-success wf-mr" id="mr-link">{{if eq $f.State "done"}}<b>Готово.</b> {{end}}Draft MR: <a class="ext" href="{{$f.MRURL}}" target="_blank" rel="noopener">{{mrShort $f.MRURL}}</a>{{if ne $f.State "done"}} <span class="small muted">новые коммиты попадут в него, когда этапы пройдут</span>{{end}} <button class="btn btn-sm" onclick="copyText('{{$f.MRURL}}')">Скопировать ссылку</button></div>
   {{else if and (eq $f.State "done") $f.MRNote}}<div class="alert">{{refs $f.MRNote $.Blob}}</div>{{end}}
+  {{if and (eq $f.State "done") $f.Sync (eq $f.Sync.Status "passed")}}<div class="alert{{if $f.SyncInputs}} alert-warning{{end}}" id="sync-result"><b>Актуализировано {{when $f.Sync.FinishedAt}}.</b> {{refs $f.Sync.Note $.Blob}}
+    {{if $f.SyncInputs}}<ul class="small" style="margin:6px 0 0">{{range $f.SyncInputs}}<li><b>{{.Title}}</b><div class="prewrap">{{refs .Detail $.Blob}}</div></li>{{end}}</ul>{{end}}</div>{{end}}
   {{if and (eq $f.State "running") $f.Run}}
   <div class="progress-box" data-run-status="{{$f.Run.ID}}" data-status="{{$f.Run.Status}}" data-started="{{$f.Run.StartedAt}}" data-reload="1">
-    <div class="progress-head">{{template "status" $f.Run.Status}} <b>{{kindLabel $f.Run.Kind}}</b> · {{$f.Run.Runner}} · <span class="elapsed">—</span> · <a href="{{runPath $f.Run.Kind $f.Run.ID}}">открыть сессию</a></div>
+    <div class="progress-head">{{template "status" $f.Run.Status}} <b>{{if eq $f.Run.Mode "sync"}}Актуализация{{else}}{{kindLabel $f.Run.Kind}}{{end}}</b> · {{$f.Run.Runner}} · <span class="elapsed">—</span> · <a href="{{runPath $f.Run.Kind $f.Run.ID}}">открыть сессию</a></div>
     <div class="timeline" id="timeline">{{template "timeline" .Timeline}}</div>
     <div class="progress-now" id="progress-now"{{if not $f.Run.Progress}} hidden{{end}}>сейчас: {{$f.Run.Progress}}</div>
     <div class="progress"><div class="progress-bar indeterminate"></div></div>
@@ -41,9 +43,10 @@
   {{else if eq $f.State "blocked"}}
   <div class="alert alert-warning"><b>Нужно ваше решение.</b> {{refs $f.Note $.Blob}}
     <div class="actions left" style="margin-top:8px">
-      <button class="btn btn-sm btn-primary" onclick="processAction('{{$id}}', 'resume', this)">{{if eq $f.Reason "unverified"}}Проверить на стенде ещё раз{{else if eq $f.Workflow.Stage "done"}}Создать MR ещё раз{{else if eq $f.Reason "limit"}}Продолжить доработку{{else}}Продолжить{{end}}</button>
+      <button class="btn btn-sm btn-primary" onclick="processAction('{{$id}}', 'resume', this)">{{if eq $f.Workflow.Stage "sync"}}Актуализировать ещё раз{{else if eq $f.Reason "unverified"}}Проверить на стенде ещё раз{{else if eq $f.Workflow.Stage "done"}}Создать MR ещё раз{{else if eq $f.Reason "limit"}}Продолжить доработку{{else}}Продолжить{{end}}</button>
       {{if eq $f.Workflow.Stage "test"}}<button class="btn btn-sm" onclick="processAction('{{$id}}', 'skip_test', this, {}, 'Завершить без проверки на стенде? В итоге будет написано, что стенда не было.')">Завершить без стенда</button>{{end}}
-      {{if eq $f.Workflow.Stage "done"}}<button class="btn btn-sm" onclick="processAction('{{$id}}', 'skip_mr', this)">Завершить без MR</button>
+      {{if eq $f.Workflow.Stage "sync"}}<button class="btn btn-sm" onclick="processAction('{{$id}}', 'skip_sync', this, {}, 'Отменить актуализацию? Начатое слияние откатится, ветка останется как была.')">Оставить как было</button>
+      {{else if eq $f.Workflow.Stage "done"}}<button class="btn btn-sm" onclick="processAction('{{$id}}', 'skip_mr', this)">Завершить без MR</button>
       {{else}}<a class="btn btn-sm" href="#add-context">Уточнить требования</a>{{end}}
     </div>
   </div>

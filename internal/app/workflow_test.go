@@ -31,6 +31,8 @@ func stageOf(req runner.Request) string {
 		return db.StageReview
 	case strings.Contains(p, "Mode: STAND TEST"):
 		return db.StageTest
+	case strings.Contains(p, "Mode: SYNC"):
+		return db.StageSync
 	}
 	return "?"
 }

@@ -119,3 +119,69 @@ func Interrupted() string {
 	return "CONTEXT: this is the SAME task you were working on in this session; the run was cut short before you returned the result. " +
 		"Check what is already done, continue from there and return the full structured result. The code and the context may have moved on meanwhile: the text below is current.\n\n"
 }
+
+// SyncState is what the dashboard did before a sync run: it fetched origin/<base> and merged it into the task branch.
+type SyncState struct {
+	Base, BaseSHA string
+	Outcome       string   // worktree.Merge* outcome
+	Commits       int      // commits of the base the branch did not have
+	Conflicts     []string // files with conflicts left for the agent
+}
+
+// SyncSchema is the report of «Актуализировать».
+var SyncSchema = []byte(`{
+  "type": "object",
+  "properties": {
+    "summary": {"type": "string", "description": "markdown, 2-6 sentences: what the merge brought, how conflicts were resolved, whether the solution still holds, what changed in the inputs"},
+    "conflicts": {"type": "array", "items": {"type": "object", "properties": {
+      "path": {"type": "string"}, "resolution": {"type": "string", "description": "how both sides were combined, one or two lines"}
+    }, "required": ["path", "resolution"], "additionalProperties": false}, "description": "every file that had a conflict; empty when there were none"},
+    "changes": {"type": "array", "items": {"type": "object", "properties": {
+      "path": {"type": "string"}, "description": {"type": "string"}
+    }, "required": ["path", "description"], "additionalProperties": false}, "description": "files you changed beyond the conflict markers (adaptations to the base branch), with the reason; empty when none"},
+    "tests": {"type": "string", "description": "which tests/checks were run after the merge and their result; 'none' if nothing could run"},
+    "inputs": {"type": "array", "items": {"type": "object", "properties": {
+      "source": {"type": "string", "description": "what was checked: the task description, a comment, a referenced document or plan, the base branch"},
+      "change": {"type": "string", "description": "what is different from what the implementation relied on"},
+      "impact": {"type": "string", "enum": ["none", "minor", "major"], "description": "none = nothing to do; minor = a small follow-up; major = the solution or a requirement no longer holds"},
+      "recommendation": {"type": "string", "description": "what the developer should do; empty for none"}
+    }, "required": ["source", "change", "impact", "recommendation"], "additionalProperties": false}, "description": "only the inputs that changed; empty when everything is as the implementation assumed"},
+    "todo": {"type": "array", "items": {"type": "string"}, "description": "what is left or needs a human decision"},
+    "commit_message": {"type": "string", "description": "message for a separate commit of adaptations when no merge is in progress (project convention); empty when nothing changed"},
+    ` + questionsSchema + `
+  },
+  "required": ["summary", "conflicts", "changes", "tests", "inputs", "todo", "commit_message", "ask"],
+  "additionalProperties": false
+}`)
+
+// Sync builds the prompt of «Актуализировать»: finish the merge of the base branch, keep the solution working and
+// glance at whether the inputs of the task changed. No project skill: the dashboard's steps are the whole job.
+func Sync(issue Issue, notes string, b Branch, m SyncState) string {
+	var st strings.Builder
+	short := m.BaseSHA
+	if len(short) > 11 {
+		short = short[:11]
+	}
+	switch m.Outcome {
+	case "up_to_date":
+		fmt.Fprintf(&st, "The branch already contains `origin/%s` (%s): nothing was merged.", m.Base, short)
+	case "merged":
+		fmt.Fprintf(&st, "The dashboard merged `origin/%s` (%s, %d new commit(s)) into the branch without conflicts and committed the merge.", m.Base, short, m.Commits)
+	default:
+		fmt.Fprintf(&st, "The dashboard started `git merge origin/%s` (%s, %d new commit(s)); it stopped with conflicts in: %s. The merge is in progress (MERGE_HEAD is set).",
+			m.Base, short, m.Commits, "`"+strings.Join(m.Conflicts, "`, `")+"`")
+	}
+	return "Mode: SYNC (bring the finished task branch up to date with the base branch; edits only in this worktree)\n\n" + issueBlock(issue, notes) +
+		fmt.Sprintf("\nYou are in the task's git worktree on branch `%s`; the task was implemented, reviewed and checked before. %s\n\n", b.Name, st.String()) +
+		"Steps:\n" +
+		"1. CONFLICTS — for every conflicting file understand both sides (`git diff`, `git log --oneline --merge -- <file>`, the base commits that touched it) and combine them so that " +
+		"both the task's change and the base branch's change keep working; never take one side wholesale without saying why. Remove every conflict marker and `git add` each resolved file. " +
+		"Do NOT run `git commit`, `git merge --abort`, rebase, reset, checkout, stash or push: the dashboard commits the merge. If a conflict cannot be resolved without a decision of the developer, ask.\n" +
+		"2. ADAPT — the base branch may have renamed or changed what the solution uses: make the smallest changes that keep the solution compiling and working (list them in `changes`). " +
+		"Do not rework or extend the solution, do not touch unrelated code.\n" +
+		"3. CHECK — run the project's tests and style checks for the touched and conflicting area, as the project's rules say; report in `tests`.\n" +
+		"4. INPUTS, a quick look — compare what the implementation relied on (the description, the developer's remarks and answers, the plan below, the documents, plans and decisions the description refers to) " +
+		"with how they are now; also glance at what the merged base commits changed in the same area (`git log --oneline HEAD..MERGE_HEAD` while the merge is in progress, `HEAD^1..HEAD^2` once it is committed; `git diff` of the touched files): " +
+		"the same thing done there, a conflicting decision, a removed dependency. Do not dig deep and do not fix anything for a changed input: report each change in `inputs` with its impact and what to do.\n" +
+		"5. REPORT.\n" + questionsRule + "\n" + editRules()
+}

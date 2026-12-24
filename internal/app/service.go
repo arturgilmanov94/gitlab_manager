@@ -1600,7 +1600,7 @@ func (s *Service) StartStandTestIssue(issueID int64, runnerName, notes, branch s
 // LatestImplementation is the newest finished implementation run among runs (newest first), nil when none.
 func LatestImplementation(runs []db.RunSummary) *db.RunSummary {
 	for i := range runs {
-		if runs[i].Kind == db.KindImplement && runs[i].Status == db.StatusDone {
+		if runs[i].IsImplementation() && runs[i].Status == db.StatusDone {
 			return &runs[i]
 		}
 	}
@@ -2079,6 +2079,9 @@ func (s *Service) execute(ctx context.Context, runID int64) {
 	// Build the prompt and decide where to run. The project skill for this action is authoritative:
 	// an agent is selected with --agent, a command/skill is invoked as a slash command inside the prompt.
 	sk := s.SkillFor(run.Kind)
+	if run.Mode == modeSync {
+		sk = nil // the dashboard's own steps: the implementation skill would start the task over
+	}
 	if sk != nil {
 		logln("project skill: " + sk.Identifier() + " (" + sk.RelPath + ")")
 	} else {
@@ -2423,6 +2426,15 @@ func (s *Service) execute(ctx context.Context, runID int64) {
 				req.Prompt, req.Schema = prompts.Plan(pi, run.Notes, branch, sk), prompts.PlanSchema
 			}
 			req.SessionName = fmt.Sprintf("plan #%d run %d", issue.IID, runID)
+		} else if run.Mode == modeSync {
+			state, err := s.startSync(ctx, runID, path, logln)
+			if err != nil {
+				s.prepareFailed(ctx, runID, err)
+				return
+			}
+			req.Mode, req.ProtectDirs = runner.ModeEdit, nil
+			req.Prompt, req.Schema = prompts.Sync(pi, run.Notes, branch, state), prompts.SyncSchema
+			req.SessionName = fmt.Sprintf("sync #%d run %d", issue.IID, runID)
 		} else {
 			req.Mode, req.ProtectDirs = runner.ModeEdit, nil
 			req.Prompt, req.Schema = prompts.Implement(pi, run.Notes, branch, sk), prompts.ImplementSchema

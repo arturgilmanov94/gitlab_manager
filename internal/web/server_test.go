@@ -1767,7 +1767,7 @@ func TestWorkflowPages(t *testing.T) {
 	}
 	v = state("done")
 	_, body = get(t, ts.URL+"/-/issue/1")
-	for _, want := range []string{`id="summary"`, `id="ship"`, "Push и создать draft MR", "Built it", "<b class=\"prewrap\">semicolon</b>", "Naming", "CSV downloads", "Stream it", "Изменить план", "Отправить на доработку", "без проверки на стенде"} {
+	for _, want := range []string{`id="summary"`, `id="ship"`, "Push и создать draft MR", "Built it", "<b class=\"prewrap\">semicolon</b>", "Naming", "CSV downloads", "Stream it", "Изменить план", "Отправить на доработку", "без проверки на стенде", "processAction('1', 'sync', this"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("finished task: no %q", want)
 		}
@@ -1783,7 +1783,7 @@ func TestWorkflowPages(t *testing.T) {
 			t.Errorf("%s: no %q", path, want)
 		}
 	}
-	for _, bad := range []map[string]any{{"action": "resume"}, {"action": "rework", "text": " "}, {"action": "restart", "stage": "nope"}, {"action": "explode"}} {
+	for _, bad := range []map[string]any{{"action": "resume"}, {"action": "rework", "text": " "}, {"action": "restart", "stage": "nope"}, {"action": "explode"}, {"action": "skip_sync"}} {
 		if code, _ := postJSON(t, ts.URL+"/api/issues/1/workflow", bad); code != 400 {
 			t.Errorf("%v: %d", bad, code)
 		}

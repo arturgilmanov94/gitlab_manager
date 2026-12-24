@@ -309,6 +309,9 @@ func (s *Service) redirect(wf *db.Workflow, stage, cause, note string, keepPause
 
 // RestartStage starts a stage again from scratch; everything after it goes out of date.
 func (s *Service) RestartStage(issueID int64, stage string) error {
+	if stage == db.StageSync {
+		return s.Actualize(issueID)
+	}
 	if i := db.StageIndex(stage); i < 0 || stage == db.StageDone {
 		return userErr("неизвестный этап %q", stage)
 	}
@@ -561,7 +564,9 @@ func (s *Service) startStage(wf *db.Workflow) (bool, error) {
 	if hash := requirementsHash(issue); hash != wf.RequirementsHash {
 		t := db.Transition{WorkflowID: wf.ID, Set: map[string]any{"requirements_hash": hash},
 			Events: []db.WorkflowEvent{{Kind: "context", Actor: "system", Stage: wf.Stage, Title: "Описание задачи изменилось"}}}
-		if wf.Stage != db.StagePlan {
+		if wf.Stage == db.StageSync { // the sync only reports it: the agent compares, the developer decides
+			t.Set["cause_note"] = "описание задачи изменилось после реализации"
+		} else if wf.Stage != db.StagePlan {
 			s.moveSet(wf, &t, db.StagePlan, "requirements", "описание задачи изменилось после планирования")
 		}
 		return true, s.DB.ApplyTransition(t)
@@ -653,6 +658,8 @@ func (s *Service) stageRun(wf *db.Workflow, issue *db.Issue) (db.Run, error) {
 	switch wf.Stage {
 	case db.StagePlan:
 		run.Kind = db.KindPlan
+	case db.StageSync:
+		run.Kind, run.Mode = db.KindImplement, modeSync
 	case db.StageImplement:
 		run.Kind = db.KindImplement
 		if step := s.lastStep(wf.ID, db.StageReview); wf.Cause == db.StageReview && step != nil {
@@ -699,6 +706,10 @@ func (s *Service) stageRun(wf *db.Workflow, issue *db.Issue) (db.Run, error) {
 		}
 	}
 	run.SkillIdentifier = skillID(s.SkillFor(run.Kind))
+	if run.Mode == modeSync {
+		run.SkillIdentifier = "" // a session of its own, without the implementation skill
+		return run, nil
+	}
 	if prev := s.sessionToContinue(wf, run); prev != nil {
 		run.ContinueRunID = &prev.ID
 	}
@@ -892,6 +903,8 @@ func (s *Service) finishStep(wf *db.Workflow, step *db.WorkflowStep, run *db.Run
 		return s.finishReview(ctx, wf, t, run)
 	case db.StageTest:
 		return s.finishTest(ctx, wf, t, run)
+	case db.StageSync:
+		return s.finishSync(ctx, wf, t, run)
 	}
 	return fmt.Errorf("unknown stage %q", step.Stage)
 }

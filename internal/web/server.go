@@ -1107,8 +1107,12 @@ func (s *Server) apiWorkflow(w http.ResponseWriter, r *http.Request) {
 		err = s.svc.SkipTest(id)
 	case "skip_mr":
 		err = s.svc.FinishWithoutMR(id)
+	case "sync":
+		err = s.svc.Actualize(id)
+	case "skip_sync":
+		err = s.svc.SkipSync(id)
 	default:
-		writeJSON(w, 400, map[string]any{"error": "action must be start, pause, resume, cancel, restart, rework, context, plan, skip_test or skip_mr"})
+		writeJSON(w, 400, map[string]any{"error": "action must be start, pause, resume, cancel, restart, rework, context, plan, skip_test, skip_mr, sync or skip_sync"})
 		return
 	}
 	s.result(w, map[string]any{"redirect": issuePath(id)}, err)
@@ -1237,7 +1241,7 @@ func (s *Server) issuePage(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Status == db.StatusDone && r.Kind == db.KindPlan && plan == nil:
 			plan = r
-		case r.Status == db.StatusDone && r.Kind == db.KindImplement && impl == nil:
+		case r.Status == db.StatusDone && r.IsImplementation() && impl == nil:
 			impl = r
 		case r.Status == db.StatusFailed && failed == nil && i == 0:
 			failed = r

@@ -122,6 +122,18 @@ func (m *Manager) IsAncestor(ctx context.Context, path, commit string) bool {
 // CommitTracked commits the changes of tracked files and those new files that wanted accepts; other new files stay
 // uncommitted. Nothing to commit is not an error.
 func (m *Manager) CommitTracked(ctx context.Context, path, message string, wanted func(name string) bool) error {
+	if err := m.stage(ctx, path, wanted); err != nil {
+		return err
+	}
+	if _, err := m.git(ctx, path, "diff", "--cached", "--quiet"); err == nil {
+		return nil
+	}
+	_, err := m.git(ctx, path, "commit", "--quiet", "-m", message)
+	return err
+}
+
+// stage adds the changes of tracked files and the new files wanted accepts to the index.
+func (m *Manager) stage(ctx context.Context, path string, wanted func(name string) bool) error {
 	spec := m.linkedPathspec(path)
 	if _, err := m.git(ctx, path, append([]string{"add", "--update"}, spec...)...); err != nil {
 		return err
@@ -141,9 +153,5 @@ func (m *Manager) CommitTracked(ctx context.Context, path, message string, wante
 			return err
 		}
 	}
-	if _, err := m.git(ctx, path, "diff", "--cached", "--quiet"); err == nil {
-		return nil
-	}
-	_, err = m.git(ctx, path, "commit", "--quiet", "-m", message)
-	return err
+	return nil
 }

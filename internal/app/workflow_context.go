@@ -95,6 +95,14 @@ func (s *Service) workflowBrief(run *db.Run) string {
 			section("Requirements the review could not confirm in its environment: check them here", requirementLines(unverified(requirementsOf(reviewRun))))
 		}
 		section("What an earlier check of this task found (check these again first)", s.previousDefects(wf.ID, run.ID))
+	case db.StageSync:
+		section("Why the inputs deserve a look", wf.CauseNote)
+		if len(plans) > 0 {
+			section(fmt.Sprintf("Plan (version %d) the implementation followed — what the solution relied on", plans[0].Version), plans[0].Body)
+		}
+		if impl := s.lastImplementation(wf.ID); impl != nil {
+			section("The solution as the implementation described it", implementReportOf(impl).Summary)
+		}
 	}
 	return strings.TrimSpace(b.String())
 }
@@ -352,8 +360,11 @@ func (s *Service) notifyWorkflow(issueID int64, event, detail string) {
 		return
 	}
 	head := "✓ Задача готова"
-	if event == "blocked" {
+	switch event {
+	case "blocked":
 		head = "⚠ Процесс по задаче остановлен, нужно ваше решение"
+	case "synced":
+		head = "↻ Задача актуализирована"
 	}
 	text := head + fmt.Sprintf(": #%d", issue.IID)
 	if !s.Settings.TelegramNoTitles {

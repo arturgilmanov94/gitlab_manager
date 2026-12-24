@@ -14,6 +14,8 @@ const (
 	StageReview    = "review"
 	StageTest      = "test"
 	StageDone      = "done"
+	// StageSync brings a finished task up to date with the base branch: only by the developer's button, after the end.
+	StageSync = "sync"
 )
 
 // WorkflowStages are the stages an agent works on, in order, with their labels.
@@ -24,15 +26,18 @@ var WorkflowStages = []struct{ Key, Label string }{
 	{StageTest, "Стенд"},
 }
 
-// StageIndex is the position of a stage (StageDone is after all of them, -1 = unknown).
+// StageIndex is the position of a stage (StageDone is after all of them, StageSync after the end, -1 = unknown).
 func StageIndex(stage string) int {
 	for i, s := range WorkflowStages {
 		if s.Key == stage {
 			return i
 		}
 	}
-	if stage == StageDone {
+	switch stage {
+	case StageDone:
 		return len(WorkflowStages)
+	case StageSync:
+		return len(WorkflowStages) + 1
 	}
 	return -1
 }
@@ -41,6 +46,9 @@ func StageIndex(stage string) int {
 func WorkflowStageLabel(stage string) string {
 	if i := StageIndex(stage); i >= 0 && i < len(WorkflowStages) {
 		return WorkflowStages[i].Label
+	}
+	if stage == StageSync {
+		return "Актуализация"
 	}
 	return "Итог"
 }
@@ -141,7 +149,7 @@ type WorkflowPlan struct {
 type WorkflowEvent struct {
 	ID, WorkflowID int64
 	At             string
-	Kind           string // transition | decision | answer | context | plan | error | control
+	Kind           string // transition | decision | answer | context | plan | error | control | aside | inputs
 	Actor          string // system | agent | user
 	Stage          string
 	Title, Detail  string

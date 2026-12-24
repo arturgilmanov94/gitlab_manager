@@ -42,6 +42,8 @@ type WorkflowView struct {
 	TestRun      *db.Run
 	ImplementRun *db.Run // newest finished implementation: its workspace is pushed
 	Commits      int
+	Sync         *db.WorkflowStep   // newest attempt of «Актуализировать» (nil = never)
+	SyncInputs   []db.WorkflowEvent // what the newest finished sync found changed in the inputs
 }
 
 // State is the one word the UI colours the process by.
@@ -115,6 +117,13 @@ func (s *Service) WorkflowView(issueID int64) *WorkflowView {
 		}
 		v.Stages = append(v.Stages, view)
 	}
+	// The sync is not one of the stages the process goes through: it shows up once the developer started it.
+	if step := latest[db.StageSync]; step != nil {
+		view := StageView{Key: db.StageSync, Label: db.WorkflowStageLabel(db.StageSync), Attempts: attempts[db.StageSync], Note: step.Note}
+		view.Run = runOf(step.RunID)
+		view.State = stageState(step, view.Run, v.Waiting)
+		v.Stages, v.Sync = append(v.Stages, view), step
+	}
 	if len(plans) > 0 {
 		v.Plan, v.Plans = &plans[0], plans
 	}
@@ -125,6 +134,9 @@ func (s *Service) WorkflowView(issueID int64) *WorkflowView {
 	for _, e := range events {
 		if e.Actor == "user" && e.Kind != "control" {
 			v.Decisions = append(v.Decisions, e)
+		}
+		if e.Kind == "inputs" && v.Sync != nil && e.RunID != nil && *e.RunID == v.Sync.RunID {
+			v.SyncInputs = append(v.SyncInputs, e)
 		}
 	}
 	for i := len(steps) - 1; i >= 0; i-- {

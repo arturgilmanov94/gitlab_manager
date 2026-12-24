@@ -4,7 +4,7 @@
     <div class="crumbs">
       {{if .MR}}<a class="back tip" data-back href="{{mrPath .MR.ID}}" data-tip="Назад (Esc). Ведёт туда, откуда вы пришли: MR, список сессий или обзор.">← !{{.MR.IID}} {{.MR.Title}}</a> · <a href="/mrs">Merge requests</a>{{else if .Issue}}<a class="back tip" data-back href="{{issuePath .Issue.ID}}" data-tip="Назад (Esc). Ведёт туда, откуда вы пришли: задача, список сессий или обзор.">← #{{.Issue.IID}} {{.Issue.Title}}</a> · <a href="/issues">Задачи</a>{{else}}<a class="back tip" data-back href="/runs" data-tip="Назад к списку сессий (Esc).">← Сессии</a>{{end}}{{if or .MR .Issue}} · <a href="/runs">Сессии</a>{{end}}
     </div>
-    <h1>{{kindLabel .Run.Kind}} <span class="muted">· сессия #{{.Run.ID}}</span></h1>
+    <h1>{{if eq .Run.Mode "sync"}}Актуализация{{else}}{{kindLabel .Run.Kind}}{{end}} <span class="muted">· сессия #{{.Run.ID}}</span></h1>
     <div class="meta">
       <span data-run-status="{{.Run.ID}}" data-status="{{.Run.Status}}" {{if .Run.Active}}data-reload="1"{{end}}>{{template "status" .Run.Status}}</span>
       {{if .Run.HeadSHA}}<span class="sep"></span><span>HEAD <span class="mono">{{shortSHA .Run.HeadSHA}}</span></span>{{end}}

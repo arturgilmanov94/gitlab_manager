@@ -39,6 +39,10 @@ const (
 	KindThreadCheck   = "thread_check"   // read-only: look into one GitLab thread of an MR with the developer's note, suggest a reply
 	KindAsk           = "ask"            // a follow-up question in the agent session of a finished run (BaseRunID), read-only
 
+	// ModeSync marks the implementation-kind run of «Актуализировать» (a task's sync stage): it merges the base branch
+	// into a finished solution and is not an implementation of its own.
+	ModeSync = "sync"
+
 	StatusQueued    = "queued"
 	StatusRunning   = "running"
 	StatusWaiting   = "waiting" // the agent asked for a permission and waits for the developer's answer
@@ -668,6 +672,9 @@ func (r Run) AgentSelector() string {
 	}
 	return r.Runner + ":" + r.RequestedModel
 }
+
+// IsImplementation reports a run that implemented the task (a sync of a finished task is not one).
+func (r Run) IsImplementation() bool { return r.Kind == KindImplement && r.Mode != ModeSync }
 
 // IsEdit reports whether the run edits files in a worktree.
 func (r Run) IsEdit() bool {

@@ -32,6 +32,7 @@
     {{else if ne $fs "done"}}
       <button class="btn btn-primary tip" data-tip="{{kindTip "process"}}" onclick="startProcess('{{.Issue.ID}}', this{{if and (eq .State "planned") (not .Flow)}}, {plan_run: '{{.Plan.ID}}'}{{end}})">{{if .Flow}}Запустить новый процесс{{else if eq .State "planned"}}Запустить процесс по этому плану{{else}}Запустить процесс{{end}}</button>
     {{end}}
+    {{if and (eq $fs "done") (not (eq .Issue.Stage "done" "merged"))}}<button class="btn tip" data-tip="Финальный этап по кнопке: влить свежий origin/{{.BaseBranch}} в ветку {{$flow.Branch}}. Конфликты разрешит агент, он же прогонит проверки и бегло сверит вводные задачи. Ревью и стенд не повторяются; ветку, которая уже в origin, обновит обычный push." onclick="processAction('{{.Issue.ID}}', 'sync', this, {}, 'Актуализировать ветку {{$flow.Branch}}: влить свежий origin/{{.BaseBranch}}, разрешить конфликты, сверить вводные и отправить в origin?')">Актуализировать</button>{{end}}
     {{if not .Issue.Local}}<a class="btn btn-link ext tip" data-tip="Открыть задачу #{{.Issue.IID}} в GitLab (новая вкладка)." href="{{.Issue.WebURL}}" target="_blank" rel="noopener">GitLab</a>{{end}}
     <details class="menu">
       <summary title="Ещё действия">⋯</summary>

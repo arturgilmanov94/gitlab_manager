@@ -94,7 +94,7 @@ func workflowIssueStage(wf *db.Workflow, computed string) string {
 	switch {
 	case computed == "done" || wf.Status == db.WorkflowCancelled:
 		return computed
-	case wf.Status == db.WorkflowDone || wf.Stage == db.StageDone:
+	case wf.Status == db.WorkflowDone || wf.Stage == db.StageDone || wf.Stage == db.StageSync:
 		if computed == "review" || computed == "merged" {
 			return computed
 		}
