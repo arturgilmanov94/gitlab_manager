@@ -2,7 +2,7 @@
 <section class="page-head">
   <div>
     <div class="crumbs"><a class="back tip" data-back href="/issues" data-tip="Назад к списку (Esc). Ведёт туда, откуда вы пришли: список задач с вашими фильтрами, сессии или обзор.">← Задачи</a> · {{.Issue.ProjectPath}}</div>
-    <h1>{{if .Issue.Local}}<span class="ref">#{{.Issue.IID}}</span> <span class="badge tip" data-tip="Задача создана в dashboard, без issue в GitLab. Закрыть — стадия «Закрыта».">локальная</span>{{else}}<a class="ref" href="{{.Issue.WebURL}}" target="_blank" rel="noopener">#{{.Issue.IID}}</a>{{end}} {{.Issue.Title}}</h1>
+    <h1>{{if .Issue.Local}}<span class="ref">#{{.Issue.IID}}</span> <span class="badge tip" data-tip="Задача создана в dashboard, без issue в GitLab. Закрыть — стадия «Закрыта».">локальная</span>{{else}}<a class="ref" href="{{.Issue.WebURL}}" target="_blank" rel="noopener">#{{.Issue.IID}}</a>{{end}} {{refs .Issue.Title .Blob}}</h1>
     <div class="meta">{{if not .Issue.Local}}<span>{{.Issue.Author}}</span><span class="sep"></span><span>{{.Issue.State}}</span>{{end}}{{if keyLabels .Issue.Labels}}<span class="sep"></span><span>{{template "labels" .Issue.Labels}}</span>{{end}}{{with otherLabels .Issue.Labels}}<span class="sep"></span><span>{{.}}</span>{{end}}{{if not .Issue.Local}}<span class="sep"></span>{{end}}<span>{{if .Issue.Local}}изменена{{else}}GitLab обновлена{{end}} {{when .Issue.GitLabUpdatedAt}}</span>
       <span class="sep"></span><label class="stage-pick tip" data-tip="Стадия задачи. Считается сама по запускам и связанным MR; можно поставить вручную — тогда держится, пока не вернёте «авто».">стадия
         <select onchange="post('/api/issues/{{.Issue.ID}}/stage', {stage: this.value}, this).then(r => r && reload())">
@@ -54,7 +54,7 @@
 {{if .Flow}}
 {{template "wf-card" .}}
 {{template "attention" .}}
-{{template "wf-decisions" .Flow}}
+{{template "wf-decisions" .}}
 {{template "wf-results" .}}
 {{template "wf-steer" .}}
 {{else}}
@@ -164,7 +164,7 @@
     <textarea name="description" rows="6">{{.Issue.Description}}</textarea>
     <div class="inline"><button type="submit" class="btn btn-primary btn-sm">Сохранить</button><button type="button" class="btn btn-sm btn-link" onclick="reload()">Отмена</button></div>
   </form>{{end}}
-  <div class="description-md">{{if .Issue.Description}}{{gitlab .Issue.Description .Issue.WebURL ""}}{{else}}<span class="muted">{{if .Issue.Local}}(без описания){{else}}(описание в GitLab пустое){{end}}</span>{{end}}</div>
+  <div class="description-md">{{if .Issue.Description}}{{gitlab .Issue.Description .WebURL ""}}{{else}}<span class="muted">{{if .Issue.Local}}(без описания){{else}}(описание в GitLab пустое){{end}}</span>{{end}}</div>
 </section>
 
 {{if .LinkedMRs}}
@@ -174,7 +174,7 @@
     <tbody>
     {{range .LinkedMRs}}
     <tr>
-      <td class="nowrap">{{if .MRID}}<a class="ref" href="{{mrPath .MRID}}">!{{.IID}}</a>{{else}}<a class="ref ext" href="{{.WebURL}}" target="_blank" rel="noopener">!{{.IID}}</a>{{end}}<div class="small muted">{{.ProjectPath}}</div></td>
+      <td class="nowrap">{{if .MRID}}<a class="ref" href="{{mrPath .MRID}}">!{{.IID}}</a> <a class="small ext" href="{{.WebURL}}" target="_blank" rel="noopener">GitLab</a>{{else}}<a class="ref ext" href="{{.WebURL}}" target="_blank" rel="noopener">!{{.IID}}</a>{{end}}<div class="small muted">{{.ProjectPath}}</div></td>
       <td>{{.Title}}<div class="small muted mono">{{.SourceBranch}}</div></td>
       <td class="small">{{if eq .State "merged"}}<span class="state state-success">merged</span>{{else if eq .State "closed"}}<span class="state state-neutral">closed</span>{{else}}<span class="state state-info">open</span>{{end}}</td>
       <td class="small muted">{{if eq .Via "closes"}}закроет задачу{{else if eq .Via "branch"}}по ветке задачи{{else}}упоминает задачу{{end}}</td>
@@ -192,7 +192,7 @@
     {{range .Comments}}
     <div class="note">
       <div class="note-head small"><b>@{{.Author}}</b> <span class="muted">· {{when .CreatedAt}}</span></div>
-      <div class="note-body">{{gitlab .Body $.Issue.WebURL ""}}</div>
+      <div class="note-body">{{gitlab .Body $.WebURL ""}}</div>
     </div>
     {{end}}
   </details>

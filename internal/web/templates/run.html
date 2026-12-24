@@ -45,7 +45,8 @@
   <span class="label">Задача</span>
   <a class="title" href="{{issuePath .Issue.ID}}">#{{.Issue.IID}} {{.Issue.Title}}</a>
   {{if .Flow}}{{template "wf-state" .Flow}}{{else if .Issue.Stage}}<span class="small muted">{{stageLabel .Issue.Stage}}</span>{{end}}
-  <a class="btn btn-sm btn-primary" href="{{issuePath .Issue.ID}}">Открыть задачу</a>
+  <span class="go">{{if not .Issue.Local}}<a class="btn btn-sm btn-link ext" href="{{.Issue.WebURL}}" target="_blank" rel="noopener">GitLab</a>{{end}}
+  <a class="btn btn-sm btn-primary" href="{{issuePath .Issue.ID}}">Открыть задачу</a></span>
 </section>
 {{end}}
 
@@ -236,7 +237,7 @@
     {{with index .Report "tests"}}<h3>Проверки</h3>{{md . $.Blob $.SHA}}{{end}}
     {{if .FixResults}}<h3>Выбранные замечания</h3>
     <table class="table compact"><thead><tr><th>Замечание</th><th>Итог</th><th>Что сделано</th></tr></thead><tbody>
-    {{range .FixResults}}<tr><td>{{if .Finding}}<span class="sev sev-{{.Finding.Severity}}">{{.Finding.Severity}}</span> <b>{{.Finding.Title}}</b><div class="mono small muted">{{.Finding.File}}{{if .Finding.Line}}:{{deref .Finding.Line}}{{end}}</div>{{else}}<span class="muted">замечание удалено</span>{{end}}</td>
+    {{range .FixResults}}<tr><td>{{if .Finding}}<span class="sev sev-{{.Finding.Severity}}">{{.Finding.Severity}}</span> <b>{{refs .Finding.Title $.Blob}}</b><div class="mono small muted">{{.Finding.File}}{{if .Finding.Line}}:{{deref .Finding.Line}}{{end}}</div>{{else}}<span class="muted">замечание удалено</span>{{end}}</td>
       <td><span class="fstatus fstatus-{{if eq .Status "fixed"}}fixed{{else if eq .Status "not_confirmed"}}obsolete{{else}}open{{end}}">{{if eq .Status "fixed"}}исправлено{{else if eq .Status "not_confirmed"}}не подтверждено{{else}}пропущено{{end}}</span></td>
       <td>{{md .Note $.Blob $.SHA}}</td></tr>{{end}}
     </tbody></table>{{end}}

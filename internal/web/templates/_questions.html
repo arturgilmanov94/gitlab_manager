@@ -7,9 +7,9 @@
   <form class="questions" onsubmit="return answerQuestions(event, '{{.RunID}}')">
     {{range $q := .Questions}}
     <fieldset class="question" data-question="{{$q.ID}}">
-      <legend><b>{{$q.Ordinal}}.</b> {{inline $q.Question}}</legend>
+      <legend><b>{{$q.Ordinal}}.</b> {{refs $q.Question $.Blob}}</legend>
       {{if $q.Why}}<div class="small secondary why">{{md $q.Why $.Blob $.SHA}}</div>{{end}}
-      {{range $q.Options}}<label class="option"><input type="radio" name="opt_{{$q.ID}}" value="{{.}}"> {{inline .}}</label>{{end}}
+      {{range $q.Options}}<label class="option"><input type="radio" name="opt_{{$q.ID}}" value="{{.}}"> {{refs . $.Blob}}</label>{{end}}
       <label class="option free"><input type="radio" name="opt_{{$q.ID}}" value=""{{if not $q.Options}} checked hidden{{end}}> {{if $q.Options}}Свой ответ:{{else}}Ответ:{{end}}</label>
       <textarea name="free_{{$q.ID}}" rows="2" placeholder="Свой ответ или уточнение к выбранному варианту"></textarea>
     </fieldset>

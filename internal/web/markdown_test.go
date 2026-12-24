@@ -102,6 +102,19 @@ func TestRenderGitLab(t *testing.T) {
 	contains(t, string(renderGitLab("#12 ![i](/uploads/a/b.png)\n\n|a|b|\n|-|-|\n|1|2|", "", "")), "<p>#12 ![i](/uploads/a/b.png)</p>", "<td>1</td>")
 }
 
+// Texts of agents and titles mention tasks and MRs too: they lead to GitLab, the agents' own numbering does not.
+func TestReferencesInAgentTexts(t *testing.T) {
+	base := blobBase("https://gl.example.com/g/p/-/merge_requests/5")
+	blank := `" target="_blank" rel="noopener">`
+	out := string(renderMarkdown("По #46445 и !123 (`tn/core/x#46007`, `#46010`, `a#1`): пункт #2, pipeline #1250235, цвет `#1234567`.\n\n| a |\n|---|\n| https://gl.example.com/g/p/-/issues/77 |\n| x | y |", base, ""))
+	contains(t, out, `/g/p/-/issues/46445`+blank+"#46445</a>", "/g/p/-/merge_requests/123"+blank+"!123</a>", `<code><a href="https://gl.example.com/tn/core/x/-/issues/46007`+blank+"tn/core/x#46007</a></code>", `<code><a href="https://gl.example.com/g/p/-/issues/46010`,
+		"<code>a#1</code>", "пункт #2, pipeline #1250235, цвет <code>#1234567</code>")
+	contains(t, string(refsText("Draft: g/p#46007 #45950 <b> `x`", base)), "Draft: <a ", ">g/p#46007</a> <a ", ">#45950</a> &lt;b&gt; <code>x</code>")
+	if out := string(refsText("#46445 and !12", "")); out != "#46445 and !12" { // no project known
+		t.Fatal(out)
+	}
+}
+
 // Pictures of a description come through the dashboard: pictures only, and only from projects it works with.
 func TestGitLabUpload(t *testing.T) {
 	ts, svc, _ := newServer(t)

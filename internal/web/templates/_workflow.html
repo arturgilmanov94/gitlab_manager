@@ -29,7 +29,7 @@
     {{end}}
   </ol>
   {{if $f.MRURL}}<div class="alert alert-success wf-mr" id="mr-link">{{if eq $f.State "done"}}<b>Готово.</b> {{end}}Draft MR: <a class="ext" href="{{$f.MRURL}}" target="_blank" rel="noopener">{{mrShort $f.MRURL}}</a>{{if ne $f.State "done"}} <span class="small muted">новые коммиты попадут в него, когда этапы пройдут</span>{{end}} <button class="btn btn-sm" onclick="copyText('{{$f.MRURL}}')">Скопировать ссылку</button></div>
-  {{else if and (eq $f.State "done") $f.MRNote}}<div class="alert">{{inline $f.MRNote}}</div>{{end}}
+  {{else if and (eq $f.State "done") $f.MRNote}}<div class="alert">{{refs $f.MRNote $.Blob}}</div>{{end}}
   {{if and (eq $f.State "running") $f.Run}}
   <div class="progress-box" data-run-status="{{$f.Run.ID}}" data-status="{{$f.Run.Status}}" data-started="{{$f.Run.StartedAt}}" data-reload="1">
     <div class="progress-head">{{template "status" $f.Run.Status}} <b>{{kindLabel $f.Run.Kind}}</b> · {{$f.Run.Runner}} · <span class="elapsed">—</span> · <a href="{{runPath $f.Run.Kind $f.Run.ID}}">открыть сессию</a></div>
@@ -39,7 +39,7 @@
   </div>
   {{else if and (eq $f.State "running") $f.Note}}<div class="alert">{{$f.Note}}</div>
   {{else if eq $f.State "blocked"}}
-  <div class="alert alert-warning"><b>Нужно ваше решение.</b> {{inline $f.Note}}
+  <div class="alert alert-warning"><b>Нужно ваше решение.</b> {{refs $f.Note $.Blob}}
     <div class="actions left" style="margin-top:8px">
       <button class="btn btn-sm btn-primary" onclick="processAction('{{$id}}', 'resume', this)">{{if eq $f.Reason "unverified"}}Проверить на стенде ещё раз{{else if eq $f.Workflow.Stage "done"}}Создать MR ещё раз{{else if eq $f.Reason "limit"}}Продолжить доработку{{else}}Продолжить{{end}}</button>
       {{if eq $f.Workflow.Stage "test"}}<button class="btn btn-sm" onclick="processAction('{{$id}}', 'skip_test', this, {}, 'Завершить без проверки на стенде? В итоге будет написано, что стенда не было.')">Завершить без стенда</button>{{end}}
@@ -55,9 +55,9 @@
 {{define "wf-decisions"}}
 <section class="card" id="decisions">
   <div class="card-head"><h2>Ваши решения</h2><span class="small muted">ответы агенту, требования, правки плана</span></div>
-  {{if .Decisions}}
+  {{if .Flow.Decisions}}
   <table class="table compact fit"><tbody>
-    {{range .Decisions}}<tr><td class="small muted nowrap">{{when .At}}</td><td class="small nowrap">{{stageName .Stage}}</td><td>{{inline .Title}}{{if .Detail}}<div><b class="prewrap">{{.Detail}}</b></div>{{end}}</td></tr>{{end}}
+    {{range .Flow.Decisions}}<tr><td class="small muted nowrap">{{when .At}}</td><td class="small nowrap">{{stageName .Stage}}</td><td>{{refs .Title $.Blob}}{{if .Detail}}<div><b class="prewrap">{{refs .Detail $.Blob}}</b></div>{{end}}</td></tr>{{end}}
   </tbody></table>
   {{else}}<p class="muted small">Ваших решений пока не потребовалось.</p>{{end}}
 </section>
@@ -88,11 +88,11 @@
   <details class="section"{{if $f.Blocking}} open{{end}}>
   <summary><h2 class="inline-h2">Code review</h2> <span class="small muted">{{if $f.Blocking}}блокирующих замечаний: {{$f.Blocking}}{{else}}блокирующих замечаний нет{{end}} · всего в последнем проходе: {{len $f.Findings}} · <a href="{{runPath $f.ReviewRun.Kind $f.ReviewRun.ID}}">сессия #{{$f.ReviewRun.ID}}</a></span></summary>
   {{if $f.Requirements}}<h3>Требования</h3><table class="table compact fit"><tbody>
-    {{range $f.Requirements}}<tr><td class="nowrap">{{if .Met}}<span class="state state-success"><span class="glyph">✓</span> выполнено</span>{{else if .Unverified}}<span class="state state-neutral tip" data-tip="В коде чинить нечего, но проверить это там, где шло ревью, нельзя. Проверяется на стенде, без него остаётся ограничением."><span class="glyph">?</span> не подтверждено</span>{{else if eq .Status "partial"}}<span class="state state-warning"><span class="glyph">⚠</span> частично</span>{{else}}<span class="state state-danger"><span class="glyph">✕</span> нет</span>{{end}}</td><td>{{inline .Requirement}}{{if .Note}}<div class="small muted">{{inline .Note}}</div>{{end}}</td></tr>{{end}}
+    {{range $f.Requirements}}<tr><td class="nowrap">{{if .Met}}<span class="state state-success"><span class="glyph">✓</span> выполнено</span>{{else if .Unverified}}<span class="state state-neutral tip" data-tip="В коде чинить нечего, но проверить это там, где шло ревью, нельзя. Проверяется на стенде, без него остаётся ограничением."><span class="glyph">?</span> не подтверждено</span>{{else if eq .Status "partial"}}<span class="state state-warning"><span class="glyph">⚠</span> частично</span>{{else}}<span class="state state-danger"><span class="glyph">✕</span> нет</span>{{end}}</td><td>{{refs .Requirement $.Blob}}{{if .Note}}<div class="small muted">{{refs .Note $.Blob}}</div>{{end}}</td></tr>{{end}}
   </tbody></table>{{end}}
   {{if $f.Findings}}<h3>Замечания</h3><table class="table compact fit"><tbody>
     {{range $f.Findings}}<tr id="finding-{{.ID}}"><td><span class="sev sev-{{.Severity}}">{{.Severity}}</span></td><td class="nowrap"><span class="fstatus fstatus-{{.Status}}">{{fstatusLabel .Status}}</span></td>
-      <td><details class="fix"><summary><b>{{inline .Title}}</b> <span class="mono small muted">{{.File}}{{if .Line}}:{{deref .Line}}{{end}}</span></summary>{{md .Description $.Blob ""}}{{if .Suggestion}}{{md .Suggestion $.Blob ""}}{{end}}{{if .VerifyNote}}<p class="small muted">{{.VerifyNote}}</p>{{end}}</details></td>
+      <td><details class="fix"><summary><b>{{refs .Title $.Blob}}</b> <span class="mono small muted">{{.File}}{{if .Line}}:{{deref .Line}}{{end}}</span></summary>{{md .Description $.Blob ""}}{{if .Suggestion}}{{md .Suggestion $.Blob ""}}{{end}}{{if .VerifyNote}}<p class="small muted">{{.VerifyNote}}</p>{{end}}</details></td>
       <td class="nowrap">{{if and (eq .Status "open") (ne $f.State "running")}}<button class="btn btn-sm tip" data-tip="Замечание не будет исправляться и перестанет удерживать задачу. Решение попадёт в итог." onclick="post('/api/findings/{{.ID}}/status', {status: 'ignored'}, this).then(r => r && reload())">Не исправлять</button>{{end}}</td></tr>{{end}}
   </tbody></table>{{end}}
   </details>
@@ -103,7 +103,7 @@
 <section class="card" id="test">
   <details class="section"{{if ne $f.TestVerdict.Outcome "passed"}} open{{end}}>
   <summary><h2 class="inline-h2">Проверка на стенде</h2> <span class="small muted">{{if eq $f.TestVerdict.Outcome "passed"}}основной сценарий подтверждён{{else if eq $f.TestVerdict.Outcome "defects"}}найдены дефекты{{else}}работа не подтверждена{{end}} · <a href="{{runPath $f.TestRun.Kind $f.TestRun.ID}}">сессия #{{$f.TestRun.ID}}</a></span></summary>
-  {{range $f.TestVerdict.Why}}<div class="alert alert-warning small">{{inline .}}</div>{{end}}
+  {{range $f.TestVerdict.Why}}<div class="alert alert-warning small">{{refs . $.Blob}}</div>{{end}}
   {{template "test-checks" $f.Test}}
   </details>
 </section>
@@ -153,7 +153,7 @@
   <details class="section"><summary><h2 class="inline-h2">История процесса</h2> <span class="small muted">событий: {{len $f.Events}}</span></summary>
   <table class="table compact fit"><tbody>
     {{range $f.Events}}<tr><td class="small muted nowrap">{{when .At}}</td><td class="small nowrap">{{stageName .Stage}}</td><td class="small nowrap">{{if eq .Actor "user"}}вы{{else if eq .Actor "agent"}}агент{{else}}dashboard{{end}}</td>
-      <td><span class="{{if eq .Kind "error"}}text-danger{{end}}">{{.Title}}</span>{{if .RunID}} <a class="small" href="/run/{{deref .RunID}}">#{{deref .RunID}}</a>{{end}}{{if .Detail}}<div class="small muted prewrap">{{inline .Detail}}</div>{{end}}</td></tr>{{end}}
+      <td><span class="{{if eq .Kind "error"}}text-danger{{end}}">{{.Title}}</span>{{if .RunID}} <a class="small" href="/run/{{deref .RunID}}">#{{deref .RunID}}</a>{{end}}{{if .Detail}}<div class="small muted prewrap">{{refs .Detail $.Blob}}</div>{{end}}</td></tr>{{end}}
   </tbody></table></details>
 </section>
 {{end}}

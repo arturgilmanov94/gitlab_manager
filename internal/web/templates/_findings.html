@@ -27,7 +27,7 @@
     <td class="col-status"><span class="fstatus fstatus-{{.Status}}">{{fstatusLabel .Status}}</span></td>
     <td class="mono small col-where">{{if .File}}{{if $link}}<a class="file-ref tip" data-tip="Открыть файл в GitLab на проверенном коммите, на этой строке" href="{{$link}}" target="_blank" rel="noopener">{{.File}}{{if .Line}}:{{deref .Line}}{{end}}</a>{{else}}{{.File}}{{if .Line}}:{{deref .Line}}{{end}}{{end}}{{if $diff}} <a class="diff-ref tip" data-tip="Открыть этот файл в «Изменениях» MR" href="{{$diff}}" target="_blank" rel="noopener">diff</a>{{end}}{{else}}—{{end}}</td>
     <td class="col-text">
-      <b>{{.Title}}</b>
+      <b>{{refs .Title $.Blob}}</b>
       {{md .Description $.Blob $.SHA}}
       {{if .Suggestion}}<details class="fix"><summary>Предлагаемый фикс</summary>{{md .Suggestion $.Blob $.SHA}}</details>{{end}}
       {{if .File}}<div class="code-snippet" data-finding-code="{{.ID}}" hidden></div>{{end}}

@@ -157,6 +157,7 @@ func New(svc *app.Service, version string, runners []runner.Runner) (*Server, er
 		"errorTitle": errorTitle,
 		"md":         renderMarkdown,
 		"gitlab":     renderGitLab,
+		"refs":       refsText,
 		"stageLabel": db.StageLabel,
 		"stageName": func(stage string) string {
 			if stage == "" {
@@ -1281,7 +1282,7 @@ func (s *Server) issuePage(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, "issue", map[string]any{
 		"Attention": waits, "Timeline": timeline, "SHA": "",
-		"Flow": flow, "FlowRuns": flow != nil && flow.Status == db.WorkflowRunning, "Push": push, "Blob": blobBase(issue.WebURL),
+		"Flow": flow, "FlowRuns": flow != nil && flow.Status == db.WorkflowRunning, "Push": push, "Blob": blobBase(projectURL(svc, issue)), "WebURL": projectURL(svc, issue),
 		"Base": s.base(r, "issues", fmt.Sprintf("#%d %s", issue.IID, issue.Title)), "Issue": issue, "Runs": runs, "Active": active,
 		"Plan": plan, "Impl": impl, "Failed": failed, "State": state, "LooksLikeBug": issue.LooksLikeBug(), "PlanIsBug": plan != nil && plan.Mode == "bug",
 		// Every stage works in the task's worktree (T19), so both pickers offer the sessions of that worktree.
@@ -1334,7 +1335,8 @@ func (s *Server) runPage(w http.ResponseWriter, r *http.Request) {
 		issue, _ := svc.DB.GetIssue(*run.IssueID)
 		data["Issue"] = issue
 		if issue != nil {
-			data["Blob"] = blobBase(issue.WebURL)
+			data["WebURL"] = projectURL(svc, issue)
+			data["Blob"] = blobBase(projectURL(svc, issue))
 			data["Tasks"] = taskRefs(svc, *issue)
 		}
 	}
@@ -2196,6 +2198,19 @@ type attention struct {
 	PendingCommand string
 	PendingRule    string
 	Questions      []db.Question
+}
+
+// projectURL is a GitLab address to resolve what the texts of a task mention: its own, for a task made in the dashboard
+// any address in the project its code lives in.
+func projectURL(svc *app.Service, issue *db.Issue) string {
+	if !issue.Local() {
+		return issue.WebURL
+	}
+	host, project := svc.DefaultProject()
+	if host == "" || project == "" {
+		return ""
+	}
+	return "https://" + host + "/" + project + "/-/issues"
 }
 
 // attentionOf returns nil when the run has nothing to answer.

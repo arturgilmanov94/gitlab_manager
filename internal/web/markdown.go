@@ -52,7 +52,17 @@ func mrDiffLink(webURL, path string) string {
 
 // renderMarkdown renders text as HTML inside <div class="md">.
 func renderMarkdown(text, base, sha string) template.HTML {
-	return (&mdRenderer{base: base, sha: sha}).render(text)
+	return textRenderer(base, sha).render(text)
+}
+
+// textRenderer renders what agents write. base also tells the GitLab project their #12345 and !123 belong to.
+func textRenderer(base, sha string) *mdRenderer {
+	return &mdRenderer{base: base, sha: sha, project: strings.TrimSuffix(base, "/-/blob")}
+}
+
+// refsText is a line of text (a title, a question) with its code spans and links to the tasks and MRs it mentions.
+func refsText(text, base string) template.HTML {
+	return template.HTML(textRenderer(base, "").inline(strings.NewReplacer(holdMark, "", breakMark, "").Replace(text)))
 }
 
 // linkFileRefs wraps repository paths (already HTML-escaped) into GitLab blob links. Outside code spans only

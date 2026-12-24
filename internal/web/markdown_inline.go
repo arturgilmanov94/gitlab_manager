@@ -16,7 +16,7 @@ var (
 	linkRe     = regexp.MustCompile(`(!?)\[((?:[^\[\]\n]|\[[^\[\]\n]*\])*)\]\(\s*<?((?:[^()\s<>]|\([^()\s]*\))+)>?(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)(\{[^}\n]*\})?`)
 	angleURLRe = regexp.MustCompile(`<(https?://[^>\s]+)>`)
 	bareURLRe  = regexp.MustCompile(`(^|[\s(*>,;«"\x03])(https?://[^\s<>"')»\x02\x03]+)`)
-	gitlabRef  = regexp.MustCompile(`(^|[\s(\[,;:«"/\x03])((?:[A-Za-z0-9_][\w.-]*/)+[A-Za-z0-9_][\w.-]*)?([#!])(\d+)(\+s?)?($|[^\p{L}\p{N}_])`)
+	gitlabRef  = regexp.MustCompile(`(^|[\s(\[,;:«"/\x03])((?:[A-Za-z0-9_][\w.-]*/)+[A-Za-z0-9_][\w.-]*)?([#!])(\d{1,6})(\+s?)?($|[^\p{L}\p{N}_])`)
 	mentionRe  = regexp.MustCompile(`(^|[\s(,\x03])@([A-Za-z0-9_](?:[\w.-]*[A-Za-z0-9_])?)`)
 	gitlabURL  = regexp.MustCompile(`^(https?://[^/]+)/(.+?)/-/(issues|work_items|merge_requests)/(\d+)(#note_\d+)?$`)
 	imgTagRe   = regexp.MustCompile(`(?i)<img\b[^>]*?\bsrc="([^"\s]+)"[^>]*>`)
@@ -68,6 +68,9 @@ func (r *mdRenderer) inline(text string) string {
 		if sub[1] != "" {
 			code = strings.TrimSpace(sub[1])
 		}
+		if ref := r.references(code, 4, &h); gitlabRef.FindString(code) == code && ref != code { // a reference in backticks
+			return h.hold("<code>" + ref + "</code>")
+		}
 		return h.hold("<code>" + linkFileRefs(html.EscapeString(code), r.base, r.sha, true) + "</code>")
 	})
 	if r.gitlab {
@@ -105,20 +108,12 @@ func (r *mdRenderer) inline(text string) string {
 		url := strings.TrimRight(sub[2], ".,;:!?*_")
 		return sub[1] + h.hold(anchor(url, r.shortURL(url))) + sub[2][len(url):]
 	})
+	digits := 4
+	if r.gitlab {
+		digits = 1
+	}
+	text = r.references(text, digits, &h)
 	if r.gitlab && r.project != "" {
-		for range 2 { // neighbours share the separator between them
-			text = gitlabRef.ReplaceAllStringFunc(text, func(m string) string {
-				sub := gitlabRef.FindStringSubmatch(m)
-				project, kind := r.project, "issues"
-				if sub[2] != "" {
-					project = r.host() + "/" + sub[2]
-				}
-				if sub[3] == "!" {
-					kind = "merge_requests"
-				}
-				return sub[1] + h.hold(anchor(project+"/-/"+kind+"/"+sub[4], html.EscapeString(sub[2]+sub[3]+sub[4]))) + sub[6]
-			})
-		}
 		text = mentionRe.ReplaceAllStringFunc(text, func(m string) string {
 			sub := mentionRe.FindStringSubmatch(m)
 			return sub[1] + h.hold(`<span class="mention">@`+html.EscapeString(sub[2])+`</span>`)
@@ -126,6 +121,31 @@ func (r *mdRenderer) inline(text string) string {
 	}
 	out := r.emphasis(linkFileRefs(html.EscapeString(text), r.base, r.sha, false))
 	return h.release(strings.ReplaceAll(out, breakMark, "<br>"))
+}
+
+// references links #12, !12 and group/project#12 to GitLab. Agents also number their own things (#1, #2, a pipeline
+// #1250235), so in their texts and in code a bare # needs the length of a task number (digits).
+func (r *mdRenderer) references(text string, digits int, h *holder) string {
+	if r.project == "" {
+		return text
+	}
+	for range 2 { // neighbours share the separator between them
+		text = gitlabRef.ReplaceAllStringFunc(text, func(m string) string {
+			sub := gitlabRef.FindStringSubmatch(m)
+			if sub[2] == "" && sub[3] == "#" && len(sub[4]) < digits {
+				return m
+			}
+			project, kind := r.project, "issues"
+			if sub[2] != "" {
+				project = r.host() + "/" + sub[2]
+			}
+			if sub[3] == "!" {
+				kind = "merge_requests"
+			}
+			return sub[1] + h.hold(anchor(project+"/-/"+kind+"/"+sub[4], html.EscapeString(sub[2]+sub[3]+sub[4]))) + sub[6]
+		})
+	}
+	return text
 }
 
 func btoi(v bool) int {
@@ -249,7 +269,7 @@ func (s *Server) gitlabUpload(w http.ResponseWriter, r *http.Request) {
 // shortURL is the text of a bare link: an issue or MR of the same GitLab reads «!12» or «group/project#12», as there.
 func (r *mdRenderer) shortURL(url string) string {
 	m := gitlabURL.FindStringSubmatch(url)
-	if !r.gitlab || r.project == "" || m == nil || m[1] != r.host() {
+	if r.project == "" || m == nil || m[1] != r.host() {
 		return html.EscapeString(url)
 	}
 	mark, path := "#", m[2]

@@ -1620,6 +1620,21 @@ func TestProjectSwitcherAndSettings(t *testing.T) {
 
 // Telegram is off without a token: the environment page says how to turn it on; the test button answers clearly.
 // /api/version reports how many runs wait for the developer (the «(N)» in the tab title).
+// The text of a task made in the dashboard mentions tasks and MRs of the project its code lives in.
+func TestLocalTaskReferences(t *testing.T) {
+	ts, svc, _ := newServer(t)
+	issue, err := svc.CreateLocalTask(0, "Like #47852", "See !122925 and group/other#5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body := get(t, ts.URL+issuePath(issue.ID))
+	for _, want := range []string{`href="https://gitlab.example.com/group/sub/project/-/issues/47852"`, `href="https://gitlab.example.com/group/sub/project/-/merge_requests/122925"`, `href="https://gitlab.example.com/group/other/-/issues/5"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("no %s", want)
+		}
+	}
+}
+
 // A permission asked by an agent of a task is decided in the task card, with or without a process.
 func TestTaskCardDecidesPermission(t *testing.T) {
 	ts, svc, fr := newServer(t)

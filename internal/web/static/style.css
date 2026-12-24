@@ -63,7 +63,7 @@ h3 { font-size: 12px; font-weight: 600; margin: 18px 0 8px; color: var(--fg-2); 
 .task-bar { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--info); border-radius: var(--radius); padding: 9px 14px; margin-bottom: 16px; }
 .task-bar .label { font-size: 12px; color: var(--muted); }
 .task-bar .title { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
-.task-bar .btn { margin-left: auto; }
+.task-bar .go { margin-left: auto; display: flex; gap: 6px; align-items: center; }
 
 /* ---- page head, cards, layout */
 .page-head { display: flex; justify-content: space-between; gap: 20px; align-items: flex-start; margin-bottom: 18px; }
