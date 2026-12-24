@@ -11,7 +11,21 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { el.hidden = true; }, ok ? 3500 : 8000);
   };
-  window.reload = () => { try { sessionStorage.setItem('scroll:' + location.pathname, String(window.scrollY)); } catch (e) {} window.location.reload(); };
+  // The sections a person unfolded stay unfolded when the page reloads (sections of the task card: section[id] > details).
+  const folds = () => Array.from(document.querySelectorAll('section[id] > details.section'));
+  window.reload = () => {
+    try {
+      sessionStorage.setItem('scroll:' + location.pathname, String(window.scrollY));
+      sessionStorage.setItem('open:' + location.pathname, folds().filter((d) => d.open).map((d) => d.parentElement.id).join(' '));
+    } catch (e) { /* ignore */ }
+    window.location.reload();
+  };
+  try {
+    const key = 'open:' + location.pathname;
+    const open = (sessionStorage.getItem(key) || '').split(' ').filter(Boolean);
+    sessionStorage.removeItem(key);
+    folds().forEach((d) => { if (open.includes(d.parentElement.id)) d.open = true; });
+  } catch (e) { /* ignore */ }
   window.go = (url) => { window.location.href = url; };
 
   // ---- "back" link of detail pages: points where the visitor came from (a same-origin list or object page,

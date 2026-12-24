@@ -124,6 +124,9 @@ func (s *Service) applyAgentCommits(ctx context.Context, run *db.Run, structured
 	logln(fmt.Sprintf("local commits made from the agent's steps: %d", made))
 }
 
+// mrCreatedEvent marks a run whose branch got its MR from the dashboard.
+const mrCreatedEvent = "mr"
+
 // PushPreview is what «Push и draft MR» will do, shown before the developer confirms.
 type PushPreview struct {
 	Branch, Base  string
@@ -134,7 +137,8 @@ type PushPreview struct {
 	Title, Body   string
 	ExistingMR    *db.MergeRequest // an MR from this branch already exists: the push updates it
 	ExistingMRURL string
-	Ready         bool   // something to push and nothing uncommitted
+	Ready         bool   // something to push (or only the MR to create) and nothing uncommitted
+	MRMissing     bool   // everything is on origin but no MR was ever made from the branch: only the MR is created
 	Why           string // why not Ready
 }
 
@@ -173,6 +177,8 @@ func (s *Service) PushPreviewFor(runID int64) (*PushPreview, error) {
 		p.Why = fmt.Sprintf("в workspace есть незакоммиченные изменения (%d файлов): закоммитьте их или попросите агента", p.Dirty)
 	case len(p.Commits) == 0:
 		p.Why = "в ветке нет коммитов относительно origin/" + p.Base + ": пушить нечего"
+	case p.HasUpstream && p.Unpushed == 0 && !s.branchHadMR(run):
+		p.Ready, p.MRMissing = true, true // the push went through, creating the MR did not
 	case p.HasUpstream && p.Unpushed == 0:
 		p.Why = "все коммиты уже в origin/" + p.Branch + ": пушить нечего"
 	default:
@@ -202,6 +208,24 @@ func (s *Service) mrOfBranch(branch string) *db.MergeRequest {
 		}
 	}
 	return nil
+}
+
+// branchHadMR reports whether an MR was made from the run's branch: one the dashboard knows, in any state, or one it
+// created for this run and could not read back yet.
+func (s *Service) branchHadMR(run *db.Run) bool {
+	events, _ := s.DB.ListRunEvents(run.ID)
+	for _, e := range events {
+		if e.Tool == mrCreatedEvent {
+			return true
+		}
+	}
+	all, _ := s.DB.ListMRs()
+	for _, m := range all {
+		if m.SourceBranch == run.Branch {
+			return true
+		}
+	}
+	return false
 }
 
 // PushAndDraftMR pushes the run's branch and creates a draft MR with the confirmed title and description
@@ -238,6 +262,7 @@ func (s *Service) PushAndDraftMR(runID int64, title, description string) (string
 	if err != nil {
 		return "", &UserError{"ветка запушена, но MR не создан: " + err.Error()}
 	}
+	_ = s.DB.AddRunEvent(runID, "workspace", mrCreatedEvent, url)
 	if added, err := s.AddMR(url); err == nil && added != nil {
 		if run, _ := s.DB.GetRun(runID); run != nil && run.IssueID != nil {
 			_, _ = s.RefreshIssue(*run.IssueID) // the task finds its MR, the stage moves to review

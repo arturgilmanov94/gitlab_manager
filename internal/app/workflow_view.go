@@ -191,7 +191,11 @@ func developerDecisions(events []db.WorkflowEvent) []string {
 		case e.Kind == "context":
 			out = append(out, strings.Join(strings.Fields(e.Detail), " "))
 		default:
-			out = append(out, e.Title)
+			text := e.Title
+			if e.Detail != "" {
+				text += ": " + firstLine(e.Detail)
+			}
+			out = append(out, text)
 		}
 	}
 	return out
@@ -249,7 +253,12 @@ func (s *Service) workflowSummary(ctx context.Context, wf *db.Workflow) string {
 	var reqs []string
 	for _, r := range v.Requirements {
 		mark := "✓"
-		if !r.Met() {
+		if r.Unverified() {
+			mark = "?"
+			if wf.SkipTest {
+				limits = append(limits, "не подтверждено: "+r.Requirement+" ("+r.Note+")")
+			}
+		} else if !r.Met() {
 			mark = "✕"
 		}
 		reqs = append(reqs, mark+" "+r.Requirement)

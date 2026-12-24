@@ -80,6 +80,10 @@ func NewFakeGitLab() *FakeGitLab {
 	return &FakeGitLab{MRs: map[int64]map[string]any{42: MRPayload(42, "sha-1")}, Issues: map[int64]map[string]any{7: IssuePayload(7)}, Unresolved: map[int64]int64{42: 2}, ApprovedBy: map[int64][]string{}}
 }
 
+// Lock and Unlock guard the maps for tests that change them while the service works.
+func (f *FakeGitLab) Lock()   { f.mu.Lock() }
+func (f *FakeGitLab) Unlock() { f.mu.Unlock() }
+
 // AddProjectSkill writes a project skill (.claude/skills/<name>/SKILL.md) into the fixture project.
 func AddProjectSkill(t *testing.T, root, name, description string) {
 	t.Helper()

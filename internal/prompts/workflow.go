@@ -41,7 +41,7 @@ const standChecks = `"version_confirmed": {"type": "boolean", "description": "tr
 
 const requirementsProperty = `"requirements": {"type": "array", "items": {"type": "object", "properties": {
       "requirement": {"type": "string"},
-      "status": {"type": "string", "enum": ["met", "partial", "missing"]},
+      "status": {"type": "string", "enum": ["met", "partial", "missing", "unverified"], "description": "partial/missing = the code has to change; unverified = nothing to change in the code, but it cannot be confirmed here (tests or linters cannot run in this environment, a running system is needed)"},
       "note": {"type": "string", "description": "evidence as path:line, or what is missing"}
     }, "required": ["requirement", "status", "note"], "additionalProperties": false}, "description": "every requirement of the task and every criterion of done, judged by the code"},
     `
@@ -80,7 +80,7 @@ func taskReviewBlock(issue Issue, b TaskBranch, s *skill.Skill) string {
 }
 
 const taskRequirementsRule = "Judge the change against the task itself, not only as code: list every requirement of the task and every criterion of done in `requirements` with its status " +
-	"and evidence. The plan is context, not proof: another agent wrote it, and another one the code. Do not take over their conclusions; check what matters in the code yourself.\n"
+	"and evidence. `partial` and `missing` send the task back to the implementation, so use them only when you can name what to change in the code; what merely could not be run or seen here is `unverified`. The plan is context, not proof: another agent wrote it, and another one the code. Do not take over their conclusions; check what matters in the code yourself.\n"
 
 // TaskReview builds the full review of a task branch.
 func TaskReview(issue Issue, b TaskBranch, s *skill.Skill) string {

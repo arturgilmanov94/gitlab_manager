@@ -366,6 +366,47 @@ func TestWorkflowUnmetRequirementBlocks(t *testing.T) {
 	}
 }
 
+// What the review cannot confirm where it runs (tests do not start in the workspace) does not send the task back: it is
+// handed to the stand, and without a stand it stays a limitation.
+func TestWorkflowUnverifiedRequirement(t *testing.T) {
+	svc, _, tm := newTeam(t, nil)
+	open := reviewed()
+	open["requirements"] = []any{map[string]any{"requirement": "phpunit passes", "status": "unverified", "note": "no vendor here"}}
+	tm.on(db.StageReview, says(open))
+	id := localTask(t, svc)
+	start(t, svc, id, WorkflowOptions{})
+	v := waitState(t, svc, id, db.WorkflowDone)
+	if tm.stages() != "plan implement review test" || !strings.Contains(tm.call(3).Prompt, "phpunit passes [unverified]") || !strings.Contains(v.Summary, "? phpunit passes") {
+		t.Fatalf("%s\n%s", tm.stages(), v.Summary)
+	}
+	second := localTask(t, svc)
+	start(t, svc, second, WorkflowOptions{SkipTest: true})
+	if v = waitState(t, svc, second, db.WorkflowDone); !strings.Contains(v.Summary, "не подтверждено: phpunit passes (no vendor here)") {
+		t.Fatalf("%s", v.Summary)
+	}
+}
+
+// The implementation declines to change anything and the review insists: the developer is asked at once, the rest of
+// the rounds is not spent.
+func TestWorkflowDisagreementAsksAtOnce(t *testing.T) {
+	svc, _, tm := newTeam(t, nil)
+	id := localTask(t, svc)
+	tm.on(db.StageReview, says(reviewed(finding("HIGH", "Null deref"))), says(withVerify()))
+	tm.on(db.StageImplement, tm.implemented(nil), says(map[string]any{"summary": "Nothing to change"}))
+	start(t, svc, id, WorkflowOptions{})
+	v := waitState(t, svc, id, db.WorkflowBlocked)
+	if tm.stages() != "plan implement review implement review" || v.Reason != blockLimit || !strings.Contains(v.Note, "не стал ничего менять") {
+		t.Fatalf("%s %+v", tm.stages(), v.Workflow)
+	}
+	for _, f := range v.Findings {
+		_ = svc.SetFindingStatus(f.ID, "false_positive")
+	}
+	if err := svc.ResumeWorkflow(id); err != nil {
+		t.Fatal(err)
+	}
+	waitState(t, svc, id, db.WorkflowDone)
+}
+
 func withVerify() map[string]any {
 	out := reviewed()
 	delete(out, "findings")
@@ -399,6 +440,9 @@ func TestWorkflowStopsEndlessFixing(t *testing.T) {
 		t.Fatal(err)
 	}
 	v = waitState(t, svc, id, db.WorkflowDone)
+	if len(v.Decisions) != 2 || v.Decisions[0].Detail != "[HIGH] Null deref" || !strings.Contains(v.Summary, "Замечание решено не исправлять: [HIGH] Null deref") {
+		t.Fatalf("dismissing a finding is the developer's decision: %+v", v.Decisions)
+	}
 	if !strings.HasSuffix(tm.stages(), "review test") || !strings.Contains(v.Summary, "не исправлялось по вашему решению") {
 		t.Fatalf("%s\n%s", tm.stages(), v.Summary)
 	}
@@ -907,6 +951,35 @@ func TestWorkflowSetsByProductsAside(t *testing.T) {
 	}
 	if !strings.Contains(tm.call(2).Prompt, "__pycache__/x.pyc") {
 		t.Fatal("the reviewer is told")
+	}
+}
+
+// The push went through and creating the MR failed: the MR can still be created; once there is one, nothing is offered.
+func TestShipAfterFailedMR(t *testing.T) {
+	svc, gl, _ := newTeam(t, nil)
+	id := localTask(t, svc)
+	start(t, svc, id, WorkflowOptions{})
+	v := waitState(t, svc, id, db.WorkflowDone)
+	if _, err := svc.Push(v.ImplementRun.ID); err != nil {
+		t.Fatal(err)
+	}
+	p, err := svc.PushPreviewFor(v.ImplementRun.ID)
+	if err != nil || !p.Ready || !p.MRMissing {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if _, err := svc.PushAndDraftMR(v.ImplementRun.ID, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	gl.Lock()
+	payload := testutil.MRPayload(77, "sha")
+	payload["source_branch"] = v.Branch
+	gl.MRs[77] = payload
+	gl.Unlock()
+	if _, err := svc.AddMR("!77"); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ = svc.PushPreviewFor(v.ImplementRun.ID); p.Ready || p.MRMissing {
+		t.Fatalf("%+v", p)
 	}
 }
 

@@ -3127,6 +3127,7 @@ func (s *Service) SetFindingStatus(findingID int64, status string) error {
 	if err := s.DB.SetFindingStatus(findingID, status); err != nil {
 		return &UserError{err.Error()}
 	}
+	s.noteFindingStatus(findingID, status)
 	return nil
 }
 

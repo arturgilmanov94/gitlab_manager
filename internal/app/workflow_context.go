@@ -90,6 +90,10 @@ func (s *Service) workflowBrief(run *db.Run) string {
 		if len(plans) > 0 {
 			section(fmt.Sprintf("Plan (version %d), with the scenarios to test", plans[0].Version), plans[0].Body)
 		}
+		if step := s.lastStep(wf.ID, db.StageReview); step != nil {
+			reviewRun, _ := s.DB.GetRun(step.RunID)
+			section("Requirements the review could not confirm in its environment: check them here", requirementLines(unverified(requirementsOf(reviewRun))))
+		}
 		section("What an earlier check of this task found (check these again first)", s.previousDefects(wf.ID, run.ID))
 	}
 	return strings.TrimSpace(b.String())
@@ -365,4 +369,18 @@ func (s *Service) notifyWorkflow(issueID int64, event, detail string) {
 			fmt.Printf("telegram: %v\n", err)
 		}
 	}()
+}
+
+// noteFindingStatus keeps the developer's decision about a finding of a process in its history.
+func (s *Service) noteFindingStatus(findingID int64, status string) {
+	f, _ := s.DB.GetFinding(findingID)
+	if f == nil {
+		return
+	}
+	wf, _ := s.DB.WorkflowOfRun(f.RunID)
+	title := map[string]string{"ignored": "Замечание решено не исправлять", "false_positive": "Замечание признано ложным", "resolved": "Замечание отмечено решённым", "open": "Замечание снова открыто"}[status]
+	if wf == nil || title == "" {
+		return
+	}
+	_ = s.DB.ApplyTransition(db.Transition{WorkflowID: wf.ID, Events: []db.WorkflowEvent{{Kind: "decision", Actor: "user", Stage: db.StageReview, Title: title, Detail: fmt.Sprintf("[%s] %s", f.Severity, f.Title), RunID: &f.RunID}}})
 }

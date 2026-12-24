@@ -314,7 +314,7 @@
       <div class="field"><label for="mr-desc">Описание</label><div style="flex:1"><textarea id="mr-desc" name="description" rows="10" style="width:100%" class="mono">{{.Body}}</textarea><div class="hint">markdown; собрано из отчёта агента; «Closes …» закроет задачу при merge</div></div></div>
       {{else}}<p class="small">MR <a href="{{mrPath .ExistingMR.ID}}">!{{.ExistingMR.IID}}</a> уже открыт из этой ветки: push добавит в него коммиты, ревьюеры их увидят.</p>{{end}}
       <div class="actions left">
-        {{if .Ready}}<button type="submit" class="btn btn-primary tip" data-tip="git push --set-upstream origin {{.Branch}}{{if not .ExistingMR}}, затем создать draft MR в GitLab с этим текстом{{end}}. Спросит подтверждение.">{{if .ExistingMR}}Push{{else}}Push и создать draft MR{{end}}</button>
+        {{if .Ready}}<button type="submit" class="btn btn-primary tip" data-tip="git push --set-upstream origin {{.Branch}}{{if not .ExistingMR}}, затем создать draft MR в GitLab с этим текстом{{end}}. Спросит подтверждение.">{{if .ExistingMR}}Push{{else if .MRMissing}}Создать draft MR{{else}}Push и создать draft MR{{end}}</button>
         {{else}}<span class="disabled-wrap tip" data-tip="{{.Why}}"><button type="submit" class="btn btn-primary" disabled>{{if .ExistingMR}}Push{{else}}Push и создать draft MR{{end}}</button></span> <span class="small muted">{{.Why}}</span>{{end}}
       </div>
     </form>

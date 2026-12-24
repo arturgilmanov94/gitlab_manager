@@ -14,12 +14,16 @@ import (
 // Requirement is one requirement of the task as the review judged it.
 type Requirement struct {
 	Requirement string `json:"requirement"`
-	Status      string `json:"status"` // met | partial | missing
+	Status      string `json:"status"` // met | partial | missing | unverified
 	Note        string `json:"note"`
 }
 
 // Met reports a requirement the change fulfils.
 func (r Requirement) Met() bool { return r.Status == "met" }
+
+// Unverified reports a requirement that could not be confirmed where the review ran (tests cannot be started there, a
+// running system is needed): there is nothing to fix, it is checked on the stand or stays a limitation.
+func (r Requirement) Unverified() bool { return r.Status == "unverified" }
 
 // blockingSeverity: open findings of these severities keep the task in the implementation.
 func blockingSeverity(severity string) bool {
@@ -54,7 +58,17 @@ func requirementsOf(run *db.Run) []Requirement {
 func unmet(list []Requirement) []Requirement {
 	var out []Requirement
 	for _, r := range list {
-		if !r.Met() {
+		if !r.Met() && !r.Unverified() {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func unverified(list []Requirement) []Requirement {
+	var out []Requirement
+	for _, r := range list {
+		if r.Unverified() {
 			out = append(out, r)
 		}
 	}

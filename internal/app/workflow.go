@@ -1000,7 +1000,26 @@ func (s *Service) finishReview(ctx context.Context, wf *db.Workflow, t db.Transi
 	if len(blocking) == 0 && len(gaps) == 0 {
 		return s.pass(wf, t, fmt.Sprintf("блокирующих замечаний нет, необязательных: %d", len(s.openFindings(run.ID))))
 	}
-	return s.returnToImplement(wf, t, db.StageReview, fmt.Sprintf("блокирующих замечаний: %d, невыполненных требований: %d", len(blocking), len(gaps)))
+	note := fmt.Sprintf("блокирующих замечаний: %d, невыполненных требований: %d", len(blocking), len(gaps))
+	// The implementation changed nothing after the previous review and this one disagrees again: more rounds will not
+	// settle it, the developer does.
+	if prev := s.previousReview(wf, t.StepID); prev != nil && prev.Status == db.StepReturned && prev.HeadSHA == run.HeadSHA {
+		t.StepStatus, t.StepNote = db.StepReturned, note
+		s.moveSet(wf, &t, db.StageImplement, db.StageReview, note)
+		return s.block(wf, t, blockLimit, "агент реализации не стал ничего менять, а ревью стоит на своём: "+note+". Снимите замечания или уточните требования и продолжите")
+	}
+	return s.returnToImplement(wf, t, db.StageReview, note)
+}
+
+// previousReview is the finished review before a step (nil = none since the review last started over).
+func (s *Service) previousReview(wf *db.Workflow, stepID int64) *db.WorkflowStep {
+	steps, _ := s.DB.WorkflowSteps(wf.ID)
+	for i := len(steps) - 1; i >= 0; i-- {
+		if st := steps[i]; st.Stage == db.StageReview && st.ID < stepID && st.ID > wf.ReviewFrom && st.HeadSHA != "" {
+			return &steps[i]
+		}
+	}
+	return nil
 }
 
 // returnToImplement sends the task back with the problems a review or a stand run found, within the limit of rounds.
