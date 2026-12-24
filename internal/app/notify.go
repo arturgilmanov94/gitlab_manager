@@ -90,7 +90,11 @@ func (s *Service) notifyRun(runID int64, event, detail string) {
 	if event == "failed" && run.Error != "" {
 		lines = append(lines, firstLine(run.Error))
 	}
-	lines = append(lines, fmt.Sprintf("%s/run/%d", s.DashboardURL(), run.ID))
+	link := fmt.Sprintf("%s/run/%d", s.DashboardURL(), run.ID)
+	if run.IssueID != nil && run.Status == db.StatusWaiting { // a task is answered in its card
+		link = fmt.Sprintf("%s/-/issue/%d#approval", s.DashboardURL(), *run.IssueID)
+	}
+	lines = append(lines, link)
 	key := fmt.Sprintf("run %d %s %s", run.ID, event, detail)
 	go func() {
 		if _, err := s.telegram.Notify(key, strings.Join(lines, "\n")); err != nil {

@@ -32,8 +32,9 @@
   {{else if and (eq $f.State "done") $f.MRNote}}<div class="alert">{{inline $f.MRNote}}</div>{{end}}
   {{if and (eq $f.State "running") $f.Run}}
   <div class="progress-box" data-run-status="{{$f.Run.ID}}" data-status="{{$f.Run.Status}}" data-started="{{$f.Run.StartedAt}}" data-reload="1">
-    <div class="progress-head">{{template "status" $f.Run.Status}} <b>{{kindLabel $f.Run.Kind}}</b> · {{$f.Run.Runner}} · <span class="elapsed">—</span> · <a href="{{runPath $f.Run.Kind $f.Run.ID}}{{if eq $f.Run.Status "waiting"}}#approval{{end}}">{{if eq $f.Run.Status "waiting"}}агент просит разрешение — ответить{{else}}открыть сессию{{end}}</a></div>
-    <div class="progress-now" id="progress-now"{{if or (not $f.Run.Progress) (eq $f.Run.Status "waiting")}} hidden{{end}}>сейчас: {{$f.Run.Progress}}</div>
+    <div class="progress-head">{{template "status" $f.Run.Status}} <b>{{kindLabel $f.Run.Kind}}</b> · {{$f.Run.Runner}} · <span class="elapsed">—</span> · <a href="{{runPath $f.Run.Kind $f.Run.ID}}">открыть сессию</a></div>
+    <div class="timeline" id="timeline">{{template "timeline" .Timeline}}</div>
+    <div class="progress-now" id="progress-now"{{if not $f.Run.Progress}} hidden{{end}}>сейчас: {{$f.Run.Progress}}</div>
     <div class="progress"><div class="progress-bar indeterminate"></div></div>
   </div>
   {{else if and (eq $f.State "running") $f.Note}}<div class="alert">{{$f.Note}}</div>

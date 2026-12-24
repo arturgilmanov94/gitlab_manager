@@ -53,8 +53,8 @@
           <span class="small muted">{{template "wf-dots" $flow}} этап {{$flow.Step}} из {{$flow.Total}}{{if $flow.Note}}<span class="clamp">{{$flow.Note}}</span>{{end}}</span>
         {{else if and (not $busy) (not $waiting) .Stage (or .StageManual (eq .Stage "review") (eq .Stage "merged") (eq .Stage "done"))}}<span class="state state-{{if eq .Stage "merged" "done"}}success{{else}}info{{end}}"><span class="glyph">{{if eq .Stage "merged" "done"}}✓{{else}}◐{{end}}</span> {{stageLabel .Stage}}</span>{{if .StageManual}}<span class="small muted">стадия вручную</span>{{end}}
         {{else if not .Last}}<span class="state state-neutral"><span class="glyph">○</span> Новая</span>
-        {{else if $waiting}}<a href="{{runPath .Last.Kind .Last.ID}}#approval" data-run-status="{{.Last.ID}}" data-status="{{.Last.Status}}"><span class="state state-warning"><span class="glyph">⚠</span> Нужен ваш ответ</span></a>
-        {{else if $busy}}<a href="{{runPath .Last.Kind .Last.ID}}" data-run-status="{{.Last.ID}}" data-status="{{.Last.Status}}"><span class="state state-info"><span class="spinner"></span> {{if eq .Last.Kind "plan"}}Исследуется{{else}}Пишется код{{end}}</span></a>
+        {{else if $waiting}}<a href="{{issuePath .ID}}#approval" data-run-status="{{.Last.ID}}" data-status="{{.Last.Status}}"><span class="state state-warning"><span class="glyph">⚠</span> Нужен ваш ответ</span></a>
+        {{else if $busy}}<a href="{{issuePath .ID}}" data-run-status="{{.Last.ID}}" data-status="{{.Last.Status}}"><span class="state state-info"><span class="spinner"></span> {{if eq .Last.Kind "plan"}}Исследуется{{else}}Пишется код{{end}}</span></a>
         {{else if eq .Last.Status "failed"}}<span class="state state-danger"><span class="glyph">✕</span> Ошибка</span><span class="small muted">{{kindLabel .Last.Kind}} · {{when .Last.FinishedAt}}</span>
         {{else if eq .Last.Status "cancelled"}}<span class="state state-neutral"><span class="glyph">—</span> Остановлено вами</span><span class="small muted">{{kindLabel .Last.Kind}} · {{when .Last.FinishedAt}}</span>
         {{else if eq .Last.Kind "plan"}}<span class="state state-success"><span class="glyph">✓</span> Есть план</span><span class="small muted">{{when .Last.FinishedAt}} · {{.Last.Runner}}</span>
@@ -72,9 +72,9 @@
           {{else if eq $flow.State "done"}}<a class="btn btn-sm" href="{{issuePath .ID}}">Открыть итог</a>
           {{else}}<a class="btn btn-sm" href="{{issuePath .ID}}">Открыть</a>{{end}}
         {{else if $waiting}}
-          <a class="btn btn-sm btn-primary" href="{{runPath .Last.Kind .Last.ID}}#approval">Ответить агенту</a>
+          <a class="btn btn-sm btn-primary" href="{{issuePath .ID}}#approval">Ответить агенту</a>
         {{else if $busy}}
-          <a class="btn btn-sm btn-primary" href="{{runPath .Last.Kind .Last.ID}}">Открыть сессию</a>
+          <a class="btn btn-sm" href="{{issuePath .ID}}">Открыть</a>
         {{else if and .Last (eq .Last.Status "failed")}}
           <a class="btn btn-sm" href="{{runPath .Last.Kind .Last.ID}}">Посмотреть ошибку</a>
           <button class="btn btn-sm btn-primary tip" data-tip="{{kindTip "retry"}}" onclick="post('/api/runs/{{.Last.ID}}/retry', {}, this).then(r => r && go(r.redirect))">Повторить</button>

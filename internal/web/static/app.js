@@ -846,7 +846,7 @@
 
   // Answer a permission prompt of a waiting run (allow | allow_always | deny).
   window.decide = async function (approvalId, decision, button) {
-    const noteEl = document.getElementById('deny-note');
+    const noteEl = document.getElementById('deny-note-' + approvalId);
     const note = decision === 'deny' && noteEl ? noteEl.value : '';
     const data = await call('POST', `/api/approvals/${approvalId}`, { decision, note }, button);
     if (data) {

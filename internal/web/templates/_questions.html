@@ -1,14 +1,14 @@
 {{/* questions-form: the agent's blocking questions, answered on the session page and in the task card.
      Keys: RunID, Questions, Blob, SHA. */}}
 {{define "questions-form"}}
-<div class="approval-box" id="approval">
+<div class="approval-box">
   <h2>⚠ Нужен ваш ответ: агент задаёт вопросы по задаче</h2>
   <p class="small secondary">Агент остановился, чтобы не угадывать. Ответьте на каждый вопрос: выберите вариант или напишите свой. Ответы уйдут в ту же сессию, и работа продолжится.</p>
   <form class="questions" onsubmit="return answerQuestions(event, '{{.RunID}}')">
     {{range $q := .Questions}}
     <fieldset class="question" data-question="{{$q.ID}}">
       <legend><b>{{$q.Ordinal}}.</b> {{inline $q.Question}}</legend>
-      {{if $q.Why}}<div class="small muted why">{{md $q.Why $.Blob $.SHA}}</div>{{end}}
+      {{if $q.Why}}<div class="small secondary why">{{md $q.Why $.Blob $.SHA}}</div>{{end}}
       {{range $q.Options}}<label class="option"><input type="radio" name="opt_{{$q.ID}}" value="{{.}}"> {{inline .}}</label>{{end}}
       <label class="option free"><input type="radio" name="opt_{{$q.ID}}" value=""{{if not $q.Options}} checked hidden{{end}}> {{if $q.Options}}Свой ответ:{{else}}Ответ:{{end}}</label>
       <textarea name="free_{{$q.ID}}" rows="2" placeholder="Свой ответ или уточнение к выбранному варианту"></textarea>
@@ -21,4 +21,36 @@
     </div>
   </form>
 </div>
+{{end}}
+
+{{/* permission-form: the agent asks to run a tool. Keys: Pending, PendingCommand, PendingRule. */}}
+{{define "permission-form"}}
+<div class="approval-box">
+  <h2>⚠ Нужен ваш ответ: агент просит разрешение</h2>
+  <div>Инструмент <b>{{.Pending.ToolName}}</b>{{if .Pending.Description}} — <span class="mono">{{.Pending.Description}}</span>{{end}}</div>
+  {{if .Pending.Reason}}<div class="small secondary">Почему спрашивает: {{.Pending.Reason}}</div>{{end}}
+  {{if .PendingCommand}}<pre class="call mono" data-command>{{.PendingCommand}}</pre>
+  <details class="section"><summary>Полный вызов (JSON)</summary><div class="call">{{prettyJSON .Pending.InputJSON}}</div></details>
+  {{else}}<div class="call">{{prettyJSON .Pending.InputJSON}}</div>{{end}}
+  <div class="field"><label for="deny-note-{{.Pending.ID}}">Комментарий агенту</label><div style="flex:1"><textarea id="deny-note-{{.Pending.ID}}" rows="2" placeholder="Необязательно. Передаётся агенту при отказе: что сделать вместо этого."></textarea></div></div>
+  <div class="actions">
+    <button class="btn btn-primary tip" data-tip="{{kindTip "allow"}}" onclick="decide({{.Pending.ID}}, 'allow', this)">Разрешить</button>
+    {{if .PendingRule}}<button class="btn tip" data-tip="Разрешить этот вызов и все вызовы вида «{{.PendingRule}}» до конца этого запуска, не спрашивая. Правило живёт только в dashboard и пропадает, когда запуск закончится." onclick="decide({{.Pending.ID}}, 'allow_run', this)">Разрешать такие до конца запуска <span class="mono small">({{.PendingRule}})</span></button>{{end}}
+    {{if .Pending.SuggestionsJSON}}<button class="btn tip" data-tip="{{kindTip "allow_always"}}" onclick="decide({{.Pending.ID}}, 'allow_always', this)">Разрешить и не спрашивать в этой сессии</button>{{end}}
+    <button class="btn btn-danger tip" data-tip="{{kindTip "deny"}}" onclick="decide({{.Pending.ID}}, 'deny', this)">Отклонить</button>
+    <span class="small muted">Без ответа запрос истечёт и будет считаться отклонённым.</span>
+  </div>
+  {{if .Pending.SuggestionsJSON}}<details class="section"><summary>Правила, которые предлагает агент</summary><pre class="log">{{prettyJSON .Pending.SuggestionsJSON}}</pre></details>{{end}}
+</div>
+{{end}}
+
+{{/* attention: everything the agents wait for, on the session page and in the task card.
+     Keys: Attention ([]attention), Blob, SHA. The box follows its runs: once one goes on, the page reloads. */}}
+{{define "attention"}}
+{{if .Attention}}<div id="approval">
+{{range .Attention}}<div data-run-status="{{.RunID}}" data-status="waiting">
+{{if .Pending}}{{template "permission-form" .}}{{end}}
+{{if .Questions}}{{template "questions-form" (dict "RunID" .RunID "Questions" .Questions "Blob" $.Blob "SHA" $.SHA)}}{{end}}
+</div>{{end}}
+</div>{{end}}
 {{end}}

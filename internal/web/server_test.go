@@ -1627,6 +1627,34 @@ func TestProjectSwitcherAndSettings(t *testing.T) {
 
 // Telegram is off without a token: the environment page says how to turn it on; the test button answers clearly.
 // /api/version reports how many runs wait for the developer (the «(N)» in the tab title).
+// A permission asked by an agent of a task is decided in the task card, with or without a process.
+func TestTaskCardDecidesPermission(t *testing.T) {
+	ts, svc, fr := newServer(t)
+	issue, err := svc.CreateLocalTask(0, "Export", "to CSV")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fr.AskWrite("/tmp/x.txt")
+	if code, out := postJSON(t, ts.URL+fmt.Sprintf("/api/issues/%d/runs", issue.ID), map[string]any{"kind": "plan"}); code != 200 {
+		t.Fatalf("%d %v", code, out)
+	}
+	var pending []db.Approval
+	testutil.WaitFor(t, func() bool { pending, _ = svc.DB.PendingApprovals(); return len(pending) == 1 })
+	_, body := get(t, ts.URL+issuePath(issue.ID))
+	for _, want := range []string{`id="approval"`, "агент просит разрешение", "/tmp/x.txt", fmt.Sprintf(`id="deny-note-%d"`, pending[0].ID), fmt.Sprintf("decide( %d , 'allow', this)", pending[0].ID), `href="#approval">Ответить агенту</a>`} {
+		if !strings.Contains(strings.Join(strings.Fields(body), " "), want) {
+			t.Errorf("no %q", want)
+		}
+	}
+	if err := svc.Decide(pending[0].ID, "deny", ""); err != nil {
+		t.Fatal(err)
+	}
+	testutil.WaitFor(t, func() bool { run, _ := svc.DB.ActiveRunForIssue(issue.ID); return run == nil })
+	if _, body = get(t, ts.URL+issuePath(issue.ID)); strings.Contains(body, `id="approval"`) {
+		t.Error("nothing to decide any more")
+	}
+}
+
 func TestTelegramSectionAndWaitingCount(t *testing.T) {
 	ts, _, _ := newServer(t)
 	if _, body := get(t, ts.URL+"/doctor"); !strings.Contains(body, `id="telegram"`) || !strings.Contains(body, "TELEGRAM_BOT_TOKEN") {
@@ -1706,6 +1734,13 @@ func TestWorkflowPages(t *testing.T) {
 	}
 	if _, body := get(t, ts.URL+runPath(v.Run.Kind, v.Run.ID)); !strings.Contains(body, fmt.Sprintf(`name="opt_%d" value="comma"`, q)) {
 		t.Error("the session page has the same form")
+	} else if !strings.Contains(body, `<section class="task-bar">`) || !strings.Contains(body, `href="/-/issue/1">Открыть задачу</a>`) {
+		t.Error("the session page names its task and leads to it")
+	}
+	for _, path := range []string{"/", "/runs", "/issues", "/mrs"} { // the last one: the chip in the header
+		if _, body := get(t, ts.URL+path); !strings.Contains(body, `href="/-/issue/1#approval"`) || strings.Contains(body, fmt.Sprintf(`%s#approval"`, runPath(v.Run.Kind, v.Run.ID))) {
+			t.Errorf("%s: a question of a task is answered in the task", path)
+		}
 	}
 	if _, body := get(t, ts.URL+"/issues"); !strings.Contains(body, "Нужен ваш ответ") || !strings.Contains(body, "этап 1 из 4") || !strings.Contains(body, "Создать и запустить") {
 		t.Error("the list shows the stage and what is needed")

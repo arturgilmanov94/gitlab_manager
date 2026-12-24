@@ -33,7 +33,7 @@
         {{range .Base.Projects}}<option value="{{.ID}}"{{if eq .ID $.Base.Project}} selected{{end}}>{{.Name}}</option>{{end}}
         <option value="settings">Настроить проекты…</option>
       </select>{{end}}
-      {{if .Base.Waiting}}<a class="chip attention tip" href="/run/{{index .Base.Waiting 0}}#approval" data-tip="Агент ждёт вас: разрешение на действие или ответ на вопрос по задаче. Откройте сессию и ответьте.">⚠ Нужен ваш ответ{{if gt (len .Base.Waiting) 1}} ({{len .Base.Waiting}}){{end}}</a>{{end}}
+      {{if .Base.Waiting}}<a class="chip attention tip" href="{{.Base.WaitingHref}}" data-tip="Агент ждёт вас: разрешение на действие или ответ на вопрос по задаче. Откроется задача или сессия с формой ответа.">⚠ Нужен ваш ответ{{if gt (len .Base.Waiting) 1}} ({{len .Base.Waiting}}){{end}}</a>{{end}}
       {{with .Base.Queue}}{{if or .Running .Queued}}<a class="chip{{if .Queued}} warn{{end}} tip" href="/runs" data-tip="Агенты: {{.Running}} из {{.Capacity}} заняты (RUN_CONCURRENCY). {{if .Queued}}Ещё {{.Queued}} запуск(ов) ждут в очереди и стартуют сами, как только освободится агент; очередь переживает перезапуск dashboard.{{else}}Новые запуски стартуют сразу, пока есть свободные агенты; иначе встают в очередь.{{end}}">агенты {{.Running}}/{{.Capacity}}{{if .Queued}} · очередь {{.Queued}}{{end}}</a>{{end}}{{end}}
       <span id="sync-chip">{{template "sync-chip" .Base}}</span>
       <a class="chip tip hide-sm" href="/phone" data-tip="Открыть dashboard на телефоне в той же Wi-Fi сети: QR-код со ссылкой и ключом">📱 С телефона</a>

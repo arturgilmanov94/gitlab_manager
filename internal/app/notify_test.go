@@ -51,6 +51,17 @@ func TestTelegramRunNotifications(t *testing.T) {
 	pending, _ := svc.DB.PendingApproval(id)
 	_ = svc.Decide(pending.ID, "deny", "")
 	testutil.WaitFor(t, func() bool { return status(svc, id) == db.StatusDone })
+
+	// An agent of a task is answered in the task card.
+	issue, _ := svc.CreateLocalTask(0, "Export", "")
+	id, err := svc.DB.CreateRun(db.Run{Kind: db.KindPlan, IssueID: &issue.ID, Runner: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = svc.DB.UpdateRun(id, map[string]any{"status": db.StatusWaiting})
+	svc.notifyRun(id, "questions", "")
+	link := "http://dash.lan:8765/-/issue/" + itoa(issue.ID) + "#approval"
+	testutil.WaitFor(t, func() bool { m := got(); return strings.HasSuffix(m[len(m)-1], link) })
 }
 
 func itoa(n int64) string { b, _ := json.Marshal(n); return string(b) }

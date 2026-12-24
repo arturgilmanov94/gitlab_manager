@@ -51,6 +51,7 @@ type pageBase struct {
 	Counts      map[string]int64
 	Pending     []db.Approval       // open permission prompts across all runs (header badge)
 	Labels      []config.LabelStyle // highlighted GitLab labels (filter chips)
+	WaitingHref string              // where the first of them is answered
 	Waiting     []int64             // runs that need the developer: permission prompts and agent questions (header chip)
 	Terminal    bool                // «Открыть в терминале» works on this machine
 	TerminalWhy string              // reason when it does not
@@ -202,10 +203,11 @@ func New(svc *app.Service, version string, runners []runner.Runner) (*Server, er
 			}
 			return template.HTML(strings.Join(parts, ", "))
 		},
-		"hasPrefix": strings.HasPrefix,
-		"runPath":   runPath,
-		"mrPath":    mrPath,
-		"issuePath": issuePath,
+		"hasPrefix":  strings.HasPrefix,
+		"runPath":    runPath,
+		"answerPath": answerPath,
+		"mrPath":     mrPath,
+		"issuePath":  issuePath,
 		"dict": func(pairs ...any) map[string]any {
 			out := map[string]any{}
 			for i := 0; i+1 < len(pairs); i += 2 {
@@ -622,6 +624,7 @@ func (s *Server) base(r *http.Request, nav, title string) pageBase {
 		Counts:       s.svc.DB.Counts(),
 		Pending:      pending,
 		Waiting:      waiting,
+		WaitingHref:  s.waitingHref(waiting),
 		Labels:       s.svc.Settings.HighlightLabels,
 		Terminal:     termOK,
 		TerminalWhy:  termWhy,
@@ -820,7 +823,7 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 		active = append(active, run)
 		if run.Status == db.StatusWaiting {
 			inbox = append(inbox, inboxItem{Tone: "warning", Glyph: "⚠", Title: runObjectLabel(run) + " · агенту нужен ваш ответ",
-				Detail: strings.TrimPrefix(run.Progress, "Нужен ваш ответ: "), Href: runPath(run.Kind, run.ID) + "#approval", Action: "Ответить"})
+				Detail: strings.TrimPrefix(run.Progress, "Нужен ваш ответ: "), Href: answerPath(run.Kind, run.ID, run.IssueID), Action: "Ответить"})
 		}
 	}
 	draftOpen := map[string]bool{} // MRs that still wait for the developer to take the draft mark off
@@ -1266,7 +1269,18 @@ func (s *Server) issuePage(w http.ResponseWriter, r *http.Request) {
 			push = nil // everything is on origin already
 		}
 	}
+	var waits []attention // every agent of the task that waits is answered here, no need to open its session
+	for _, run := range runs {
+		if run.Status == db.StatusWaiting {
+			waits = append(waits, attentionOf(svc, run.ID)...)
+		}
+	}
+	var timeline any
+	if active != nil {
+		timeline = svc.DB.TimelineFor(active.ID)
+	}
 	s.render(w, "issue", map[string]any{
+		"Attention": waits, "Timeline": timeline, "SHA": "",
 		"Flow": flow, "FlowRuns": flow != nil && flow.Status == db.WorkflowRunning, "Push": push, "Blob": blobBase(issue.WebURL),
 		"Base": s.base(r, "issues", fmt.Sprintf("#%d %s", issue.IID, issue.Title)), "Issue": issue, "Runs": runs, "Active": active,
 		"Plan": plan, "Impl": impl, "Failed": failed, "State": state, "LooksLikeBug": issue.LooksLikeBug(), "PlanIsBug": plan != nil && plan.Mode == "bug",
@@ -1313,6 +1327,7 @@ func (s *Server) runPage(w http.ResponseWriter, r *http.Request) {
 		data["MR"] = mr
 		if mr != nil {
 			data["Blob"] = blobBase(mr.WebURL)
+			data["Tasks"] = taskRefs(svc, svc.IssuesOfMR(mr)...)
 		}
 	}
 	if run.IssueID != nil {
@@ -1320,6 +1335,7 @@ func (s *Server) runPage(w http.ResponseWriter, r *http.Request) {
 		data["Issue"] = issue
 		if issue != nil {
 			data["Blob"] = blobBase(issue.WebURL)
+			data["Tasks"] = taskRefs(svc, *issue)
 		}
 	}
 	if chain, _ := svc.DB.ListRunsBySession(run.SessionID); len(chain) > 1 {
@@ -1430,13 +1446,7 @@ func (s *Server) runPage(w http.ResponseWriter, r *http.Request) {
 	data["LogTail"] = tail(run.LogPath, 12000)
 	data["Approvals"], _ = svc.DB.ListApprovals(run.ID)
 	if run.Status == db.StatusWaiting {
-		pending, _ := svc.DB.PendingApproval(run.ID)
-		data["Pending"] = pending
-		if pending != nil {
-			data["PendingCommand"] = app.BashCommand(*pending)
-			data["PendingRule"] = app.SimilarRule(*pending)
-		}
-		data["Questions"], _ = svc.DB.PendingQuestions(run.ID)
+		data["Attention"] = attentionOf(svc, run.ID)
 	}
 	if all, _ := svc.DB.ListQuestions(run.ID); len(all) > 0 {
 		var answered []db.Question
@@ -2160,6 +2170,66 @@ func inProject[T any](items []T, project int64, of func(T) int64) []T {
 }
 
 // waitingRuns are the runs waiting for the developer: a permission prompt or questions, each run once.
+// answerPath is where a waiting run is answered: the task card when the run belongs to a task, else the session.
+func answerPath(kind string, id int64, issueID *int64) string {
+	if issueID != nil {
+		return issuePath(*issueID) + "#approval"
+	}
+	return runPath(kind, id) + "#approval"
+}
+
+func (s *Server) waitingHref(waiting []int64) string {
+	if len(waiting) == 0 {
+		return ""
+	}
+	run, _ := s.svc.DB.GetRun(waiting[0])
+	if run == nil {
+		return "/runs"
+	}
+	return answerPath(run.Kind, run.ID, run.IssueID)
+}
+
+// attention is one waiting run with what it waits for: a permission or answers to its questions.
+type attention struct {
+	RunID          int64
+	Pending        *db.Approval
+	PendingCommand string
+	PendingRule    string
+	Questions      []db.Question
+}
+
+// attentionOf returns nil when the run has nothing to answer.
+func attentionOf(svc *app.Service, runID int64) []attention {
+	a := attention{RunID: runID}
+	if a.Pending, _ = svc.DB.PendingApproval(runID); a.Pending != nil {
+		a.PendingCommand, a.PendingRule = app.BashCommand(*a.Pending), app.SimilarRule(*a.Pending)
+	}
+	a.Questions, _ = svc.DB.PendingQuestions(runID)
+	if a.Pending == nil && len(a.Questions) == 0 {
+		return nil
+	}
+	return []attention{a}
+}
+
+// taskRef is a task shown on the page of a session, with the state of its process (nil = none).
+type taskRef struct {
+	Issue db.Issue
+	Flow  *app.WorkflowBadge
+}
+
+func taskRefs(svc *app.Service, issues ...db.Issue) []taskRef {
+	var out []taskRef
+	badges := svc.WorkflowBadges()
+	for _, issue := range issues {
+		ref := taskRef{Issue: issue}
+		if b, ok := badges[issue.ID]; ok {
+			ref.Flow = &b
+		}
+		out = append(out, ref)
+	}
+	return out
+}
+
 func (s *Server) waitingRuns() []int64 {
 	var waiting []int64
 	seen := map[int64]bool{}
