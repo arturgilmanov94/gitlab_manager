@@ -11,8 +11,17 @@ import (
 // Prompts and schemas of the task process (docs/WORKFLOW.md): the review of a task branch that has no MR yet, and the
 // fields the dashboard needs to decide the next stage by itself.
 
+// deliverySchema tells the dashboard what the developer wants at the end of the task.
+const deliverySchema = `"delivery": {"type": "object", "properties": {
+      "mr": {"type": "string", "enum": ["draft", "none"], "description": "draft = the default: the dashboard opens a draft merge request when everything has passed. none ONLY when the task description, the developer's instructions, answers or later remarks say that no MR is needed (a test, an experiment, research)"},
+      "target_branch": {"type": "string", "description": "only when the developer named another target branch, else empty"},
+      "title": {"type": "string", "description": "only when the developer asked for a particular MR title, else empty"},
+      "note": {"type": "string", "description": "for none: what in the task says so; otherwise empty"}
+    }, "required": ["mr", "target_branch", "title", "note"], "additionalProperties": false, "description": "what the developer wants at the end of the task; you never push or open an MR yourself"}`
+
 // implementExtras are the fields of the implementation report the process acts on.
-const implementExtras = `"decisions": {"type": "array", "items": {"type": "string"}, "description": "key technical decisions you made, one line each with the reason; empty if none"},
+const implementExtras = deliverySchema + `,
+    "decisions": {"type": "array", "items": {"type": "string"}, "description": "key technical decisions you made, one line each with the reason; empty if none"},
     "plan_changes": {"type": "array", "items": {"type": "object", "properties": {
       "change": {"type": "string"}, "reason": {"type": "string"}
     }, "required": ["change", "reason"], "additionalProperties": false}, "description": "where you departed from the given plan and why; empty when you followed it or there was none"},
@@ -27,7 +36,8 @@ const implementExtras = `"decisions": {"type": "array", "items": {"type": "strin
 const causeSchema = `{"type": "string", "enum": ["none", "defect", "environment", "infrastructure", "access", "data", "impossible"], "description": "none = no problem; defect = the change itself is wrong; environment = the stand is misconfigured or runs other code; infrastructure = network, service or host failure; access = no permission; data = no test data; impossible = cannot be checked on a stand"}`
 
 // standChecks are the per-scenario results of a stand run.
-const standChecks = `"version_confirmed": {"type": "boolean", "description": "true only when you compared the files on the stand with this worktree and they match"},
+const standChecks = deliverySchema + `,
+    "version_confirmed": {"type": "boolean", "description": "true only when you compared the files on the stand with this worktree and they match"},
     "version_evidence": {"type": "string", "description": "how the version was compared and the outcome"},
     "checks": {"type": "array", "items": {"type": "object", "properties": {
       "type": {"type": "string", "enum": ["main", "edge", "negative", "integration", "smoke", "regression"]},
@@ -39,7 +49,8 @@ const standChecks = `"version_confirmed": {"type": "boolean", "description": "tr
       "evidence": {"type": "string", "description": "command, output, log line or path that shows it"}
     }, "required": ["type", "scenario", "expected", "actual", "status", "cause", "evidence"], "additionalProperties": false}, "description": "every scenario, executed or not"}`
 
-const requirementsProperty = `"requirements": {"type": "array", "items": {"type": "object", "properties": {
+const requirementsProperty = deliverySchema + `,
+    "requirements": {"type": "array", "items": {"type": "object", "properties": {
       "requirement": {"type": "string"},
       "status": {"type": "string", "enum": ["met", "partial", "missing", "unverified"], "description": "partial/missing = the code has to change; unverified = nothing to change in the code, but it cannot be confirmed here (tests or linters cannot run in this environment, a running system is needed)"},
       "note": {"type": "string", "description": "evidence as path:line, or what is missing"}
@@ -58,7 +69,7 @@ func withRequirements(schema []byte) []byte {
 	i := strings.Index(s, props) + len(props)
 	s = s[:i] + "\n    " + strings.TrimRight(requirementsProperty, " \n") + s[i:]
 	j := strings.LastIndex(s, required) + len(required)
-	return []byte(s[:j] + `"requirements", ` + s[j:])
+	return []byte(s[:j] + `"delivery", "requirements", ` + s[j:])
 }
 
 // TaskBranch is a task branch under review.

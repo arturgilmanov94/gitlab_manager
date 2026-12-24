@@ -69,7 +69,7 @@ func TestLocalTask(t *testing.T) {
 	}
 
 	a, _ = svc.DB.GetIssue(a.ID)
-	if draft := svc.MRDraftFor(&db.Run{ResultJSON: `{"summary":"done"}`}, a); strings.Contains(draft.Description, "Closes") || draft.Title != "task-1 Speed up the CSV export" {
+	if draft := svc.MRDraftFor(&db.Run{ResultJSON: `{"summary":"done"}`}, a); strings.Contains(draft.Description, "Closes") || draft.Title != "Speed up the CSV export" {
 		t.Fatalf("%+v", draft)
 	}
 	if err := svc.SetIssueStage(a.ID, "done"); err != nil {

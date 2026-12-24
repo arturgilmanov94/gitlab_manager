@@ -143,6 +143,8 @@ type Client interface {
 	IssueLinks(ref Ref) ([]LinkedMR, []IssueNote, error)
 	ListOpenIssues(host, username, projectPath string) ([]map[string]any, error)
 	CreateMR(host, projectPath, sourceBranch, targetBranch, title, description string) (string, error)
+	// OpenMROfBranch is the web URL of the open MR from a branch of the project ("" = none).
+	OpenMROfBranch(host, projectPath, sourceBranch string) (string, error)
 	Compare(ref Ref, from, to string) (Changes, error)
 	CompareDiffs(ref Ref, from, to string) ([]FileDiff, error)
 	FailedJobs(ref Ref, pipelineID int64) ([]Job, error)
@@ -608,6 +610,20 @@ func (g *Glab) ListOpenIssues(host, username, projectPath string) ([]map[string]
 		base = "projects/" + url.PathEscape(projectPath) + "/issues"
 	}
 	return g.apiList(host, fmt.Sprintf("%s?state=opened&scope=all&per_page=100&assignee_username=%s", base, url.QueryEscape(username)))
+}
+
+// OpenMROfBranch looks the open MR of a branch up in GitLab.
+func (g *Glab) OpenMROfBranch(host, projectPath, sourceBranch string) (string, error) {
+	list, err := g.apiPage(host, fmt.Sprintf("projects/%s/merge_requests?state=opened&source_branch=%s&per_page=20", url.PathEscape(projectPath), url.QueryEscape(sourceBranch)))
+	if err != nil {
+		return "", err
+	}
+	for _, item := range list {
+		if Str(item, "source_branch") == sourceBranch && Int(item, "source_project_id") == Int(item, "target_project_id") {
+			return Str(item, "web_url"), nil
+		}
+	}
+	return "", nil
 }
 
 // CreateMR creates a merge request via the API (POST) and returns its web URL.

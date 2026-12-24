@@ -201,7 +201,7 @@ var ImplementSchema = []byte(`{
     ` + implementExtras + `,
     ` + questionsSchema + `
   },
-  "required": ["summary", "changes", "tests", "todo", "self_review", "commit_message", "commits", "decisions", "plan_changes", "replan", "results", "ask"],
+  "required": ["summary", "changes", "tests", "todo", "self_review", "commit_message", "commits", "delivery", "decisions", "plan_changes", "replan", "results", "ask"],
   "additionalProperties": false
 }`)
 
@@ -869,7 +869,7 @@ var StandSchema = []byte(`{
     "commit_message": {"type": "string", "description": "suggested commit message if the script is worth keeping; empty otherwise"},
     ` + questionsSchema + `
   },
-  "required": ["summary", "deployed", "version_confirmed", "version_evidence", "checks", "tests", "script_path", "script_output", "problems", "changes", "todo", "commit_message", "ask"],
+  "required": ["summary", "deployed", "delivery", "version_confirmed", "version_evidence", "checks", "tests", "script_path", "script_output", "problems", "changes", "todo", "commit_message", "ask"],
   "additionalProperties": false
 }`)
 

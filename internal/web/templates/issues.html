@@ -1,7 +1,7 @@
 {{define "content"}}
 <section class="card composer">
   <form class="new-task-form" onsubmit="return newTask(event)">
-    <textarea name="text" rows="3" required placeholder="Новая задача: что нужно сделать? Первая строка станет названием, остальное — описанием (markdown)."></textarea>
+    <textarea name="text" rows="3" required placeholder="Новая задача: что нужно сделать? Первая строка станет названием, остальное — описанием (markdown). В конце откроется draft MR; если он не нужен или есть особенности, напишите здесь."></textarea>
     <div class="inline">
       <button type="submit" name="start" value="1" class="btn btn-primary tip" data-tip="{{kindTip "process"}}">Создать и запустить</button>
       <button type="submit" name="start" value="" class="btn tip" data-tip="Задача без issue в GitLab: та же карточка и тот же процесс, запустить можно позже. Синхронизация её не удаляет.">Только создать</button>
@@ -63,11 +63,13 @@
     </td>
     <td class="actions-cell">
       <div class="actions">
-        {{if $led}}
+        {{if and $flow.MRURL (eq $flow.State "done") (not (eq .Stage "merged" "done"))}}
+          <a class="btn btn-sm btn-primary ext" href="{{$flow.MRURL}}" target="_blank" rel="noopener">MR {{mrShort $flow.MRURL}}</a>
+        {{else if $led}}
           {{if eq $flow.State "waiting"}}<a class="btn btn-sm btn-primary" href="{{issuePath .ID}}#approval">Ответить агенту</a>
           {{else if eq $flow.State "blocked"}}<a class="btn btn-sm btn-primary" href="{{issuePath .ID}}#process">Решить</a>
           {{else if eq $flow.State "paused"}}<button class="btn btn-sm btn-primary" onclick="processAction('{{.ID}}', 'resume', this)">Продолжить</button>
-          {{else if eq $flow.State "done"}}<a class="btn btn-sm btn-primary" href="{{issuePath .ID}}#ship">Push и MR</a>
+          {{else if eq $flow.State "done"}}<a class="btn btn-sm" href="{{issuePath .ID}}">Открыть итог</a>
           {{else}}<a class="btn btn-sm" href="{{issuePath .ID}}">Открыть</a>{{end}}
         {{else if $waiting}}
           <a class="btn btn-sm btn-primary" href="{{runPath .Last.Kind .Last.ID}}#approval">Ответить агенту</a>

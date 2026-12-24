@@ -8,7 +8,7 @@
 {{else if eq .State "running"}}<span class="state state-info"><span class="spinner"></span> {{.Label}}</span>
 {{else if eq .State "paused"}}<span class="state state-neutral"><span class="glyph">❚❚</span> Пауза · {{.Label}}</span>
 {{else if eq .State "blocked"}}<span class="state state-danger"><span class="glyph">⚠</span> Нужно решение · {{.Label}}</span>
-{{else if eq .State "done"}}<span class="state state-success"><span class="glyph">✓</span> Готово к MR</span>
+{{else if eq .State "done"}}<span class="state state-success"><span class="glyph">✓</span> {{if .MRURL}}Draft MR создан{{else}}Готово{{end}}</span>
 {{else}}<span class="state state-neutral"><span class="glyph">—</span> Процесс отменён</span>{{end}}{{end}}
 
 {{/* wf-card: stages, what happens now, what is needed. Keys: Flow (*app.WorkflowView), Issue */}}
@@ -28,6 +28,8 @@
     </li>
     {{end}}
   </ol>
+  {{if $f.MRURL}}<div class="alert alert-success wf-mr" id="mr-link">{{if eq $f.State "done"}}<b>Готово.</b> {{end}}Draft MR: <a class="ext" href="{{$f.MRURL}}" target="_blank" rel="noopener">{{mrShort $f.MRURL}}</a>{{if ne $f.State "done"}} <span class="small muted">новые коммиты попадут в него, когда этапы пройдут</span>{{end}} <button class="btn btn-sm" onclick="copyText('{{$f.MRURL}}')">Скопировать ссылку</button></div>
+  {{else if and (eq $f.State "done") $f.MRNote}}<div class="alert">{{inline $f.MRNote}}</div>{{end}}
   {{if and (eq $f.State "running") $f.Run}}
   <div class="progress-box" data-run-status="{{$f.Run.ID}}" data-status="{{$f.Run.Status}}" data-started="{{$f.Run.StartedAt}}" data-reload="1">
     <div class="progress-head">{{template "status" $f.Run.Status}} <b>{{kindLabel $f.Run.Kind}}</b> · {{$f.Run.Runner}} · <span class="elapsed">—</span> · <a href="{{runPath $f.Run.Kind $f.Run.ID}}{{if eq $f.Run.Status "waiting"}}#approval{{end}}">{{if eq $f.Run.Status "waiting"}}агент просит разрешение — ответить{{else}}открыть сессию{{end}}</a></div>
@@ -38,9 +40,10 @@
   {{else if eq $f.State "blocked"}}
   <div class="alert alert-warning"><b>Нужно ваше решение.</b> {{inline $f.Note}}
     <div class="actions left" style="margin-top:8px">
-      <button class="btn btn-sm btn-primary" onclick="processAction('{{$id}}', 'resume', this)">{{if eq $f.Reason "unverified"}}Проверить на стенде ещё раз{{else if eq $f.Reason "limit"}}Продолжить доработку{{else}}Продолжить{{end}}</button>
+      <button class="btn btn-sm btn-primary" onclick="processAction('{{$id}}', 'resume', this)">{{if eq $f.Reason "unverified"}}Проверить на стенде ещё раз{{else if eq $f.Workflow.Stage "done"}}Создать MR ещё раз{{else if eq $f.Reason "limit"}}Продолжить доработку{{else}}Продолжить{{end}}</button>
       {{if eq $f.Workflow.Stage "test"}}<button class="btn btn-sm" onclick="processAction('{{$id}}', 'skip_test', this, {}, 'Завершить без проверки на стенде? В итоге будет написано, что стенда не было.')">Завершить без стенда</button>{{end}}
-      <a class="btn btn-sm" href="#add-context">Уточнить требования</a>
+      {{if eq $f.Workflow.Stage "done"}}<button class="btn btn-sm" onclick="processAction('{{$id}}', 'skip_mr', this)">Завершить без MR</button>
+      {{else}}<a class="btn btn-sm" href="#add-context">Уточнить требования</a>{{end}}
     </div>
   </div>
   {{else if eq $f.State "paused"}}<div class="alert">Процесс на паузе: агент не работает, сессия и workspace сохранены.</div>

@@ -172,7 +172,13 @@ func New(svc *app.Service, version string, runners []runner.Runner) (*Server, er
 			}
 			return out
 		},
-		"pred":       func(n int) int { return n - 1 },
+		"pred": func(n int) int { return n - 1 },
+		"mrShort": func(url string) string {
+			if i := strings.LastIndex(url, "/"); i >= 0 && i+1 < len(url) {
+				return "!" + url[i+1:]
+			}
+			return url
+		},
 		"inline":     inlineText,
 		"checkType":  checkType,
 		"causeLabel": app.CauseText,
@@ -817,6 +823,10 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 				Detail: strings.TrimPrefix(run.Progress, "Нужен ваш ответ: "), Href: runPath(run.Kind, run.ID) + "#approval", Action: "Ответить"})
 		}
 	}
+	draftOpen := map[string]bool{} // MRs that still wait for the developer to take the draft mark off
+	for _, mr := range mrs {
+		draftOpen[mr.WebURL] = mr.Draft && !mr.Closed()
+	}
 	mine := struct{ Total, PipelineFailed, Unresolved, Approved, Stale, NeverReviewed int }{}
 	for _, mr := range mrs {
 		if !mr.Relevant() {
@@ -860,8 +870,10 @@ func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case flow.State == db.WorkflowBlocked:
 				inbox = append(inbox, inboxItem{Tone: "warning", Glyph: "⚠", Title: fmt.Sprintf("#%d · нужно решение · %s", issue.IID, flow.Label), Detail: issue.Title + " · " + flow.Note, Href: issuePath(issue.ID) + "#process", Action: "Решить"})
-			case flow.State == db.WorkflowDone && issue.Stage == "implemented":
-				inbox = append(inbox, inboxItem{Tone: "success", Glyph: "✓", Title: fmt.Sprintf("#%d · готово к MR", issue.IID), Detail: issue.Title, Href: issuePath(issue.ID) + "#ship", Action: "Push и MR"})
+			case flow.State == db.WorkflowDone && flow.MRURL != "" && draftOpen[flow.MRURL]:
+				inbox = append(inbox, inboxItem{Tone: "success", Glyph: "✓", Title: fmt.Sprintf("#%d · draft MR готов", issue.IID), Detail: issue.Title, Href: flow.MRURL, Action: "Открыть MR"})
+			case flow.State == db.WorkflowDone && flow.MRURL == "" && issue.Stage == "implemented" && flow.MRNote != "":
+				inbox = append(inbox, inboxItem{Tone: "success", Glyph: "✓", Title: fmt.Sprintf("#%d · готово, без MR", issue.IID), Detail: issue.Title + " · " + flow.MRNote, Href: issuePath(issue.ID), Action: "Открыть итог"})
 			}
 			continue
 		}
@@ -1089,8 +1101,10 @@ func (s *Server) apiWorkflow(w http.ResponseWriter, r *http.Request) {
 		err = s.svc.SavePlan(id, body["text"])
 	case "skip_test":
 		err = s.svc.SkipTest(id)
+	case "skip_mr":
+		err = s.svc.FinishWithoutMR(id)
 	default:
-		writeJSON(w, 400, map[string]any{"error": "action must be start, pause, resume, cancel, restart, rework, context, plan or skip_test"})
+		writeJSON(w, 400, map[string]any{"error": "action must be start, pause, resume, cancel, restart, rework, context, plan, skip_test or skip_mr"})
 		return
 	}
 	s.result(w, map[string]any{"redirect": issuePath(id)}, err)
@@ -1772,7 +1786,7 @@ func kindTip(kind string) string {
 	case "plan":
 		return "Агент изучит задачу и код без изменений: план, затронутые файлы, риски, открытые вопросы, оценка."
 	case "process":
-		return "Задача пройдёт этапы сама: план, реализация, code review и проверка на стенде, каждый — отдельным агентом. Замечания и дефекты возвращают её на реализацию. Если агенту нужно ваше решение, вопрос появится в карточке. Push и MR — только по вашей кнопке."
+		return "Задача пройдёт этапы сама: план, реализация, code review и проверка на стенде, каждый — отдельным агентом. Замечания и дефекты возвращают её на реализацию. Если агенту нужно ваше решение, вопрос появится в карточке. В конце откроется draft MR; если он не нужен, напишите об этом в описании."
 	case "implement":
 		return "Агент создаст отдельный workspace на новой ветке и реализует задачу; ваша рабочая копия не меняется. Commit, push и MR — по вашим кнопкам."
 	case "implement_plan":

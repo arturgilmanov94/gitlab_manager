@@ -1726,7 +1726,7 @@ func TestWorkflowPages(t *testing.T) {
 			t.Errorf("run page of %s: %d …%s", st.Stage, code, body[max(0, len(body)-300):])
 		}
 	}
-	for path, want := range map[string]string{"/": "готово к MR", "/issues": "Push и MR", "/runs": "Export to CSV", "/workspaces": "task-1"} {
+	for path, want := range map[string]string{"/": "готово, без MR", "/issues": "Открыть итог", "/runs": "Export to CSV", "/workspaces": "task-1"} {
 		if _, body := get(t, ts.URL+path); !strings.Contains(body, want) || !strings.Contains(body, "</html>") {
 			t.Errorf("%s: no %q", path, want)
 		}

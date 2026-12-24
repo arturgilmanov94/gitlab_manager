@@ -322,11 +322,17 @@ func (s *Service) workflowSummary(ctx context.Context, wf *db.Workflow) string {
 	}
 	section("Ограничения и риски", lines(limits))
 	links := []string{"ветка `" + wf.Branch + "`"}
+	if wf.MRURL != "" {
+		links = append([]string{"draft MR: " + wf.MRURL}, links...)
+	}
 	for _, c := range s.Worktrees.CommitLog(ctx, s.Worktrees.Path(wf.Branch)) {
 		links = append(links, "`"+shortSHA(c.SHA)+"` "+c.Subject)
 	}
 	mrs, _ := s.DB.IssueLinks(wf.IssueID)
 	for _, m := range mrs {
+		if m.WebURL == wf.MRURL {
+			continue
+		}
 		links = append(links, fmt.Sprintf("MR [!%d](%s) (%s)", m.IID, m.WebURL, m.State))
 	}
 	section("Код", lines(links))

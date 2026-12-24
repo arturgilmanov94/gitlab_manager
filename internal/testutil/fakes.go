@@ -59,6 +59,9 @@ type FakeGitLab struct {
 	Listed     []int64                       // MRs returned by ListOpenMRs; nil = every MR in MRs
 	Calls      []string
 	CreatedMR  string
+	CreatedMRs int // CreateMR calls
+	// KeepCreated makes a created MR (!100) readable afterwards; FailCreateMR breaks looking up the MR of a branch.
+	KeepCreated, FailCreateMR bool
 	// Posted records CreateDiscussion calls ("body" or "body @path:line"; drafts start with "[draft] "); RejectPosition makes diff comments fail.
 	Posted         []string
 	RejectPosition bool
@@ -368,7 +371,30 @@ func (f *FakeGitLab) CompareDiffs(ref gitlab.Ref, from, to string) ([]gitlab.Fil
 		{OldPath: "src/A.php", NewPath: "src/A.php", Diff: "@@ -20,2 +20,3 @@ class A\n keep\n+fixed after " + from + "\n keep2\n"}}, nil
 }
 
+// OpenMROfBranch finds the MR CreateMR made, or an open one in MRs.
+func (f *FakeGitLab) OpenMROfBranch(host, projectPath, sourceBranch string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.FailCreateMR {
+		return "", errors.New("502 Bad Gateway")
+	}
+	for _, mr := range f.MRs {
+		if mr["source_branch"] == sourceBranch && mr["state"] == "opened" {
+			return mr["web_url"].(string), nil
+		}
+	}
+	return "", nil
+}
+
 func (f *FakeGitLab) CreateMR(host, projectPath, sourceBranch, targetBranch, title, description string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.CreatedMRs++
+	if f.KeepCreated { // like GitLab: the MR is there from now on
+		payload := MRPayload(100, "sha-100")
+		payload["source_branch"], payload["title"], payload["web_url"] = sourceBranch, title, "https://gitlab.example.com/group/sub/project/-/merge_requests/100"
+		f.MRs[100] = payload
+	}
 	f.CreatedMR = fmt.Sprintf("%s|%s|%s|%s|%s", projectPath, sourceBranch, targetBranch, title, description)
 	return "https://gitlab.example.com/group/sub/project/-/merge_requests/100", nil
 }

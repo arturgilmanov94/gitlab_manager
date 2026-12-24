@@ -40,6 +40,7 @@ const (
 	blockReplan     = "replan"     // too many returns to the planning
 	blockError      = "error"      // the stage failed repeatedly or cannot start
 	blockNoChanges  = "no_changes" // the implementation changed nothing
+	blockMR         = "mr"         // everything passed, but the MR could not be made
 	blockUnverified = "unverified" // the stand could not confirm anything
 )
 
@@ -102,7 +103,7 @@ func (s *Service) StartWorkflow(issueID int64, opts WorkflowOptions) (*db.Workfl
 	if err != nil {
 		return nil, err
 	}
-	branch := firstOf(strings.TrimSpace(opts.Branch), s.IssueBranch(issue))
+	branch := firstOf(strings.TrimSpace(opts.Branch), s.newTaskBranch(issue))
 	if err := validBranch(branch); err != nil {
 		return nil, err
 	}
@@ -535,7 +536,7 @@ func (s *Service) advanceOnce(wf *db.Workflow) (bool, error) {
 	case !wf.Due(time.Now()):
 		return false, nil
 	case wf.Stage == db.StageDone:
-		return true, s.finishWorkflow(wf)
+		return s.finishWorkflow(wf)
 	}
 	return s.startStage(wf)
 }
@@ -1068,16 +1069,16 @@ func (s *Service) artifactsDir(workflowID, runID int64) string {
 }
 
 // finishWorkflow ends the process — only when the review and the stand passed on exactly the current code.
-func (s *Service) finishWorkflow(wf *db.Workflow) error {
+func (s *Service) finishWorkflow(wf *db.Workflow) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), worktree.Timeout)
 	defer cancel()
 	head, err := s.committedHead(ctx, wf, "")
 	if err != nil {
 		var user *UserError
 		if errors.As(err, &user) {
-			return s.block(wf, db.Transition{}, blockError, user.Msg)
+			return false, s.block(wf, db.Transition{}, blockError, user.Msg)
 		}
-		return s.retryLater(wf, db.Transition{}, err.Error())
+		return true, s.retryLater(wf, db.Transition{}, err.Error())
 	}
 	passedAt := func(stage string) bool {
 		step := s.lastStep(wf.ID, stage)
@@ -1087,13 +1088,30 @@ func (s *Service) finishWorkflow(wf *db.Workflow) error {
 		if !passedAt(stage) && !(stage == db.StageTest && wf.SkipTest) {
 			t := db.Transition{WorkflowID: wf.ID}
 			s.moveSet(wf, &t, stage, "next", "итог не подведён: этап не пройден на текущем коде")
-			return s.DB.ApplyTransition(t)
+			return true, s.DB.ApplyTransition(t)
 		}
 	}
-	err = s.DB.ApplyTransition(db.Transition{WorkflowID: wf.ID, Set: map[string]any{"status": db.WorkflowDone, "note": "", "finished_at": db.Now(), "summary": s.workflowSummary(ctx, wf)},
-		Events: []db.WorkflowEvent{{Kind: "transition", Actor: "system", Stage: db.StageDone, Title: "Задача готова", Detail: "ветка " + wf.Branch + " на " + shortSHA(head)}}})
-	if err == nil {
-		s.notifyWorkflow(wf.IssueID, "done", "")
+	wf.MRURL = ""
+	d, why := s.wantedDelivery(wf)
+	if d != nil {
+		url, err := s.deliver(ctx, wf, d)
+		var wait errWait
+		var user *UserError
+		switch {
+		case errors.As(err, &wait):
+			return false, s.waitFor(wf, wait.note)
+		case errors.As(err, &user):
+			return false, s.block(wf, db.Transition{}, blockMR, user.Msg)
+		case err != nil:
+			return true, s.retryLater(wf, db.Transition{}, err.Error())
+		}
+		wf.MRURL = url
 	}
-	return err
+	detail := firstOf(wf.MRURL, "ветка "+wf.Branch+" на "+shortSHA(head)+". "+why)
+	err = s.DB.ApplyTransition(db.Transition{WorkflowID: wf.ID, Set: map[string]any{"status": db.WorkflowDone, "note": "", "failures": 0, "finished_at": db.Now(), "mr_url": wf.MRURL, "mr_note": why, "summary": s.workflowSummary(ctx, wf)},
+		Events: []db.WorkflowEvent{{Kind: "transition", Actor: "system", Stage: db.StageDone, Title: "Задача готова", Detail: detail}}})
+	if err == nil {
+		s.notifyWorkflow(wf.IssueID, "done", firstOf(wf.MRURL, why))
+	}
+	return false, err
 }

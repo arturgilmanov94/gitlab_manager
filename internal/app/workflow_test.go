@@ -983,6 +983,146 @@ func TestShipAfterFailedMR(t *testing.T) {
 	}
 }
 
+func wants(mr string, extra map[string]any) map[string]any {
+	d := map[string]any{"mr": mr, "target_branch": "", "title": "", "note": ""}
+	for k, v := range extra {
+		d[k] = v
+	}
+	return map[string]any{"delivery": d}
+}
+
+func with(out, extra map[string]any) map[string]any {
+	for k, v := range extra {
+		out[k] = v
+	}
+	return out
+}
+
+// A finished task ends with a draft MR and its link; a rework adds commits to the same MR.
+func TestWorkflowEndsWithDraftMR(t *testing.T) {
+	svc, gl, tm := newTeam(t, nil)
+	gl.KeepCreated = true
+	tm.on(db.StageReview, says(reviewed()), says(withVerify()))
+	tm.on(db.StageTest, says(with(tested(check("main", "passed", "none"), check("edge", "blocked", "data")), wants("draft", nil))))
+	issue, err := svc.AddIssue("#7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start(t, svc, issue.ID, WorkflowOptions{})
+	v := waitState(t, svc, issue.ID, db.WorkflowDone)
+	link := "https://gitlab.example.com/group/sub/project/-/merge_requests/100"
+	if v.MRURL != link || !strings.Contains(v.Summary, link) || gl.CreatedMRs != 1 {
+		t.Fatalf("%q %d\n%s", v.MRURL, gl.CreatedMRs, v.Summary)
+	}
+	for _, want := range []string{"|group/sub/project#7|develop|Draft: group/sub/project#7 Task 7|Closes #7", "Implemented, round 1", "edge scenario — не проверено"} {
+		if !strings.Contains(gl.CreatedMR, want) {
+			t.Fatalf("no %q in %s", want, gl.CreatedMR)
+		}
+	}
+	root := svc.Settings.ProjectRoot
+	head := func() string { return strings.Fields(gitT(t, root, "ls-remote", "origin", "refs/heads/"+v.Branch))[0] }
+	if head() != v.Steps[0].HeadSHA {
+		t.Fatal("exactly the tested commit is pushed")
+	}
+	if got, _ := svc.DB.GetIssue(issue.ID); got.Stage != "review" {
+		t.Fatalf("stage %q", got.Stage)
+	}
+	if err := svc.ReworkTask(issue.ID, "add a header"); err != nil {
+		t.Fatal(err)
+	}
+	v = waitState(t, svc, issue.ID, db.WorkflowDone)
+	if gl.CreatedMRs != 1 || v.MRURL != link || head() != v.Steps[0].HeadSHA || v.stage(db.StageImplement).Attempts != 2 {
+		t.Fatalf("%d %q", gl.CreatedMRs, v.MRURL)
+	}
+}
+
+// What the task or the developer say about the MR is followed; in doubt no MR is made and the reason is told.
+func TestWorkflowWithoutMR(t *testing.T) {
+	for name, c := range map[string]struct {
+		delivery map[string]any
+		why      string
+	}{
+		"not needed":     {wants("none", map[string]any{"note": "проверочная задача"}), "проверочная задача"},
+		"another target": {wants("draft", map[string]any{"target_branch": "rc"}), "MR просили в rc"},
+		"unknown":        {map[string]any{}, "не передали"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, gl, tm := newTeam(t, nil)
+			tm.on(db.StageTest, says(with(tested(), c.delivery)))
+			id := localTask(t, svc)
+			start(t, svc, id, WorkflowOptions{})
+			v := waitState(t, svc, id, db.WorkflowDone)
+			if v.MRURL != "" || !strings.Contains(v.MRNote, c.why) || gl.CreatedMRs != 0 {
+				t.Fatalf("%q %q", v.MRURL, v.MRNote)
+			}
+			if out := gitT(t, svc.Settings.ProjectRoot, "ls-remote", "origin", "refs/heads/"+v.Branch); out != "" {
+				t.Fatalf("nothing is pushed: %s", out)
+			}
+		})
+	}
+	// A remark made while the last agent was already working is something no agent has read.
+	svc, gl, tm := newTeam(t, nil)
+	id := localTask(t, svc)
+	tm.on(db.StageTest, func(context.Context, runner.Request) (map[string]any, error) {
+		time.Sleep(1100 * time.Millisecond) // timestamps are in seconds
+		return with(tested(), wants("draft", nil)), svc.AddContext(id, "MR не нужен", "")
+	})
+	start(t, svc, id, WorkflowOptions{})
+	if v := waitState(t, svc, id, db.WorkflowDone); v.MRURL != "" || !strings.Contains(v.MRNote, "добавили уточнение") || gl.CreatedMRs != 0 {
+		t.Fatalf("%q %q", v.MRURL, v.MRNote)
+	}
+}
+
+// GitLab fails while the MR is being made: the attempt is repeated without a second MR; when it keeps failing the
+// developer decides. A branch somebody else moved is never overwritten.
+func TestWorkflowMRFailures(t *testing.T) {
+	svc, gl, tm := newTeam(t, nil)
+	gl.KeepCreated, gl.FailCreateMR = true, true
+	tm.on(db.StageTest, says(with(tested(), wants("draft", map[string]any{"title": "My title"}))))
+	id := localTask(t, svc)
+	start(t, svc, id, WorkflowOptions{})
+	v := waitState(t, svc, id, db.WorkflowBlocked)
+	if v.Workflow.Stage != db.StageDone || !strings.Contains(v.Note, "502") || v.stage(db.StageTest).State != "passed" {
+		t.Fatalf("%+v", v.Workflow)
+	}
+	if !strings.HasPrefix(v.Branch, "alice/task-") {
+		t.Fatalf("a local task's branch on the shared origin carries the developer's name: %s", v.Branch)
+	}
+	gl.Lock()
+	gl.FailCreateMR = false
+	gl.Unlock()
+	if err := svc.ResumeWorkflow(id); err != nil {
+		t.Fatal(err)
+	}
+	v = waitState(t, svc, id, db.WorkflowDone)
+	if v.MRURL == "" || gl.CreatedMRs != 1 || !strings.Contains(gl.CreatedMR, "|Draft: My title|") || strings.Contains(gl.CreatedMR, "Closes") || tm.stages() != "plan implement review test" {
+		t.Fatalf("%q %d %s", v.MRURL, gl.CreatedMRs, gl.CreatedMR)
+	}
+
+	second := localTask(t, svc)
+	tm.on(db.StageTest, func(_ context.Context, req runner.Request) (map[string]any, error) {
+		wf, _ := svc.DB.WorkflowOfIssue(second)
+		gitT(t, req.Dir, "push", "-q", "origin", "HEAD:refs/heads/"+wf.Branch)
+		other := filepath.Join(t.TempDir(), "other")
+		gitT(t, t.TempDir(), "clone", "-q", "-b", wf.Branch, gitT(t, req.Dir, "remote", "get-url", "origin"), other)
+		gitT(t, other, "commit", "-q", "--allow-empty", "-m", "a colleague")
+		gitT(t, other, "push", "-q", "origin", wf.Branch)
+		gitT(t, req.Dir, "commit", "-q", "--amend", "--allow-empty", "-m", "rewritten")
+		return with(tested(), wants("draft", nil)), nil
+	}, says(with(tested(), wants("draft", nil))))
+	start(t, svc, second, WorkflowOptions{})
+	v = waitState(t, svc, second, db.WorkflowBlocked)
+	if v.Reason != blockMR || !strings.Contains(v.Note, "force push процесс не делает") || gl.CreatedMRs != 1 {
+		t.Fatalf("%+v", v.Workflow)
+	}
+	if err := svc.FinishWithoutMR(second); err != nil {
+		t.Fatal(err)
+	}
+	if v = waitState(t, svc, second, db.WorkflowDone); v.MRURL != "" || !strings.Contains(v.MRNote, "по вашему решению") {
+		t.Fatalf("%+v", v.Workflow)
+	}
+}
+
 func TestTaskFromText(t *testing.T) {
 	long := strings.Repeat("слово ", 40)
 	for _, c := range [][3]string{{"Export", "Export", ""}, {"# Export\n\nCSV only", "Export", "CSV only"}, {"  \n", "", ""}} {

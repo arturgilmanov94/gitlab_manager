@@ -17,6 +17,8 @@
       {{else if and (eq $fs "waiting") .Active}}<a class="btn btn-primary" href="{{runPath .Active.Kind .Active.ID}}#approval">Ответить агенту</a>{{end}}
       {{if eq $fs "waiting" "running"}}<button class="btn tip" data-tip="Остановить агента и не начинать следующих этапов. Сессия и workspace сохраняются, «Продолжить» вернёт к тому же месту." onclick="processAction('{{.Issue.ID}}', 'pause', this)">Приостановить</button>
       {{else}}<button class="btn btn-primary" onclick="processAction('{{.Issue.ID}}', 'resume', this)">Продолжить</button>{{end}}
+    {{else if and (eq $fs "done") $flow.MRURL (not (eq .Issue.Stage "done" "merged"))}}
+      <a class="btn btn-primary ext" href="{{$flow.MRURL}}" target="_blank" rel="noopener">Открыть draft MR {{mrShort $flow.MRURL}}</a>
     {{else if and .Active (eq .Active.Status "waiting")}}
       <a class="btn btn-primary" href="{{runPath .Active.Kind .Active.ID}}#approval">Ответить агенту</a>
     {{else if .Active}}
@@ -83,7 +85,7 @@
 {{if not .FlowRuns}}
 <section class="card" id="launch">
   {{$fold := and .Flow (ne .Flow.State "cancelled")}}{{if $fold}}<details class="section"><summary><h2 class="inline-h2">Указания агенту и отдельные этапы вручную</h2></summary>{{end}}
-  <div class="card-head"><h2>{{if $fold}}Указания{{else if .Flow}}Новый процесс{{else}}Как решать{{end}}</h2><span class="small muted">план → реализация → code review → стенд пойдут сами, вопросы агента появятся здесь</span></div>
+  <div class="card-head"><h2>{{if $fold}}Указания{{else if .Flow}}Новый процесс{{else}}Как решать{{end}}</h2><span class="small muted">план → реализация → code review → стенд → draft MR пойдут сами, вопросы агента появятся здесь</span></div>
   <div class="field"><label>Агент</label><div>{{template "runner-picker" .Base.Runners}}{{template "offline-note" .Base}}</div></div>
   <div class="field"><label for="notes">Что учесть</label><div style="flex:1"><textarea id="notes" rows="3" maxlength="8000" data-issue="{{.Issue.ID}}" data-saved="{{.Issue.AgentNotes}}" placeholder="Необязательно: как решать, что учесть, чего не трогать. Сохраняется у задачи само, его получает каждый этап.">{{.Issue.AgentNotes}}</textarea><div class="small muted focus-state" id="notes-state">{{if .Issue.AgentNotes}}сохранено{{end}}</div></div></div>
   <div class="field"><label>Стенд</label><div>{{if or .StandSkill .StandTestSkill}}<label><input type="checkbox" id="with-stand" checked> проверить решение на стенде</label>{{else}}<span class="small muted">в проекте нет skill стенда, этап будет пропущен</span>{{end}}</div></div>

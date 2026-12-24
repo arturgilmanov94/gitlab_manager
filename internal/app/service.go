@@ -3453,7 +3453,7 @@ type MRDraft struct {
 func (s *Service) MRDraftFor(run *db.Run, issue *db.Issue) MRDraft {
 	draft := MRDraft{}
 	if issue != nil {
-		draft.Title = fmt.Sprintf("%s %s", issue.Ref(), issue.Title)
+		draft.Title = s.mrTitle(issue)
 	}
 	var report struct {
 		Summary    string   `json:"summary"`
@@ -3578,15 +3578,9 @@ func (s *Service) CreateMR(runID int64, title, description string) (string, erro
 	if issue == nil {
 		return "", userErr("issue not found")
 	}
-	host, project := issue.GitLabHost, issue.ProjectPath
-	if defHost, defProject := s.DefaultProject(); defProject != "" {
-		project = defProject // the branch lives in the code repository, not necessarily the issue's project
-		if issue.Local() {
-			host = defHost
-		}
-	}
+	host, project := s.codeProject(issue)
 	if strings.TrimSpace(title) == "" {
-		title = fmt.Sprintf("%s %s", issue.Ref(), issue.Title)
+		title = s.mrTitle(issue)
 	}
 	if strings.TrimSpace(description) == "" && !issue.Local() {
 		description = "Closes " + issue.WebURL

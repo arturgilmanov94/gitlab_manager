@@ -169,6 +169,9 @@ func (s *Service) PushPreviewFor(runID int64) (*PushPreview, error) {
 		closes := closesRef(issue, s)
 		p.Body = strings.Replace(p.Body, "Closes "+issue.WebURL, "Closes "+closes, 1)
 	}
+	if wf, _ := s.DB.WorkflowOfRun(run.ID); wf != nil && issue != nil {
+		p.Body = s.workflowMRBody(wf, issue)
+	}
 	if !strings.HasPrefix(strings.ToLower(p.Title), "draft:") {
 		p.Title = "Draft: " + p.Title
 	}

@@ -77,6 +77,9 @@ type Workflow struct {
 	ReviewFrom       int64
 	RequirementsHash string
 	Summary          string
+	MRURL            string // the MR the process ended with
+	MRMode           string // "none" = the developer finished without an MR
+	MRNote           string // why there is no MR
 	CreatedAt        string
 	UpdatedAt        string
 	FinishedAt       string
@@ -87,12 +90,12 @@ func (w Workflow) Open() bool {
 	return w.Status == WorkflowRunning || w.Status == WorkflowPaused || w.Status == WorkflowBlocked
 }
 
-const workflowColumns = "id, issue_id, status, stage, cause, cause_note, agent, branch, skip_test, rounds, replans, failures, next_at, reason, note, review_from, requirements_hash, summary, created_at, updated_at, finished_at"
+const workflowColumns = "id, issue_id, status, stage, cause, cause_note, agent, branch, skip_test, rounds, replans, failures, next_at, reason, note, review_from, requirements_hash, summary, mr_url, mr_mode, mr_note, created_at, updated_at, finished_at"
 
 func scanWorkflow(s scanner) (*Workflow, error) {
 	var w Workflow
 	err := s.Scan(&w.ID, &w.IssueID, &w.Status, &w.Stage, &w.Cause, &w.CauseNote, &w.Agent, &w.Branch, &w.SkipTest, &w.Rounds, &w.Replans, &w.Failures,
-		&w.NextAt, &w.Reason, &w.Note, &w.ReviewFrom, &w.RequirementsHash, &w.Summary, &w.CreatedAt, &w.UpdatedAt, &w.FinishedAt)
+		&w.NextAt, &w.Reason, &w.Note, &w.ReviewFrom, &w.RequirementsHash, &w.Summary, &w.MRURL, &w.MRMode, &w.MRNote, &w.CreatedAt, &w.UpdatedAt, &w.FinishedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
