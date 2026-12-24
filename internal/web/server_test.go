@@ -1628,6 +1628,15 @@ func TestLocalTaskReferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, body := get(t, ts.URL+issuePath(issue.ID))
+	if _, err := svc.AddIssue("#7"); err != nil { // the list tells own tasks from those of GitLab
+		t.Fatal(err)
+	}
+	_, list := get(t, ts.URL+"/issues")
+	for _, want := range []string{`data-facet="source"`, `data-value="gitlab"`, `data-value="local"`, `<tr data-source="local"`, `<tr data-source="gitlab"`} {
+		if strings.Count(list, want) != 1 {
+			t.Errorf("list: %d × %s", strings.Count(list, want), want)
+		}
+	}
 	for _, want := range []string{`href="https://gitlab.example.com/group/sub/project/-/issues/47852"`, `href="https://gitlab.example.com/group/sub/project/-/merge_requests/122925"`, `href="https://gitlab.example.com/group/other/-/issues/5"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("no %s", want)

@@ -2,9 +2,12 @@
 {{define "labels"}}{{range keyLabels .}}<span class="badge label label-{{.Color}} tip" data-tip="Метка GitLab «{{.Name}}»">{{.Name}}</span>{{end}}{{end}}
 
 {{/* Filter chips for a list. . is a dict: Target (table selector), Labels (highlight styles), and optional
-     Mine/Draft/AI/Status booleans switching facet groups on. State is kept in localStorage per page. */}}
+     Source/Mine/Draft/AI/Status booleans switching facet groups on. State is kept in localStorage per page. */}}
 {{define "filters"}}
 <div class="filters" data-filter-target="{{.Target}}">
+  {{if .Source}}<div class="fgroup" data-facet="source">
+    <button type="button" class="fchip tip" data-value="gitlab" data-tip="Задачи из GitLab">GitLab</button><button type="button" class="fchip tip" data-value="local" data-tip="Ваши задачи, созданные в dashboard без issue в GitLab">Локальные</button>
+  </div>{{end}}
   {{if .Mine}}<div class="fgroup" data-facet="mine">
     <button type="button" class="fchip" data-value="1">Мои</button><button type="button" class="fchip" data-value="0">Чужие</button>
   </div>{{end}}

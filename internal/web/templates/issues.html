@@ -21,7 +21,7 @@
     </form>
     <div class="tb-row tb-filter-row">
       <input type="text" data-filter="#issues-table" placeholder="Фильтр: номер, название, метки…" size="30">
-      {{if .Issues}}{{template "filters" (dict "Target" "#issues-table" "Labels" .Base.Labels)}}{{end}}
+      {{if .Issues}}{{template "filters" (dict "Target" "#issues-table" "Source" true "Labels" .Base.Labels)}}{{end}}
     </div>
   </div>
   <div class="tb-agent">
@@ -41,7 +41,7 @@
   {{$flow := index $.Flows .ID}}{{$led := and $flow.ID (ne $flow.State "cancelled") (not .StageManual) (not (eq .Stage "merged" "done")) (not (and (eq $flow.State "done") (eq .Stage "review")))}}
   {{$busy := and .Last (or (eq .Last.Status "running") (eq .Last.Status "queued") (eq .Last.Status "waiting"))}}
   {{$waiting := and .Last (eq .Last.Status "waiting")}}
-  <tr data-labels="{{labelSlugs .Labels}}">
+  <tr data-source="{{if .Local}}local{{else}}gitlab{{end}}" data-labels="{{labelSlugs .Labels}}">
     <td class="nowrap ref-cell"><a class="ref" href="{{issuePath .ID}}">#{{.IID}}</a><div class="muted small">{{if .Local}}<span class="badge tip" data-tip="Задача создана в dashboard, без issue в GitLab">локальная</span>{{else}}{{.ProjectPath}}{{end}}</div>{{$pid := .ProjectID}}{{with $.Base.ProjectNames}}{{with index . $pid}}<span class="badge badge-project">{{.}}</span>{{end}}{{end}}</td>
     <td class="title-cell">
       <a class="title" href="{{issuePath .ID}}">{{.Title}}</a>
