@@ -186,6 +186,10 @@ textarea { width: 100%; max-width: 820px; resize: vertical; }
 .table.list tbody tr:hover td { background: #fbfcfd; }
 .table.list tbody tr[data-seen="1"] td { opacity: 0.55; }
 .table.list tbody tr[data-seen="1"]:hover td, .table.list tbody tr[data-seen="1"] td:focus-within { opacity: 1; }
+/* An important task: a red edge and a light tint, whatever its state. */
+.table.list tbody tr[data-important="1"] td { background: color-mix(in srgb, var(--danger-soft) 45%, var(--surface)); }
+.table.list tbody tr[data-important="1"]:hover td { background: var(--danger-soft); }
+.table.list tbody tr[data-important="1"] td:first-child { box-shadow: inset 4px 0 0 var(--danger); }
 /* A row with an action under way: its state says «В очереди» already, the remaining actions wait for the reload. */
 .table.list tbody tr.pending td { background: var(--primary-soft); }
 .table.list tbody tr.pending .menu { opacity: 0.5; pointer-events: none; }
@@ -405,6 +409,8 @@ pre.log .l-denied { color: var(--danger); } pre.log .l-init, pre.log .l-sep { co
   .table.list thead { display: none; }
   .table.list tbody tr { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
   .table.list tbody td { display: block; padding: 0; border: 0; }
+  .table.list tbody tr[data-important="1"] { background: color-mix(in srgb, var(--danger-soft) 45%, var(--surface)); box-shadow: inset 4px 0 0 var(--danger); }
+  .table.list tbody tr[data-important="1"] td, .table.list tbody tr[data-important="1"]:hover td, .table.list tbody tr[data-important="1"] td:first-child { background: none; box-shadow: none; }
   .table.list tbody td.actions-cell { grid-column: 2; grid-row: 1 / span 6; align-self: start; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
   .table.list tbody td[data-label]::before { content: attr(data-label); display: block; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 6px; }
   /* findings stack vertically on narrow screens: severity/status/where in one line, text below */

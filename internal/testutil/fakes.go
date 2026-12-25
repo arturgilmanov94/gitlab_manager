@@ -43,6 +43,7 @@ func IssuePayload(iid int64) map[string]any {
 		"iid": float64(iid), "title": fmt.Sprintf("Task %d", iid), "description": "Do the thing",
 		"web_url": fmt.Sprintf("https://gitlab.example.com/group/sub/project/-/issues/%d", iid),
 		"author":  map[string]any{"username": "bob"}, "state": "opened", "labels": []any{"backend"},
+		"assignees":  []any{map[string]any{"username": "alice"}},
 		"references": map[string]any{"full": fmt.Sprintf("group/sub/project#%d", iid)},
 		"updated_at": "2026-09-01T10:00:00+03:00",
 	}

@@ -1799,3 +1799,52 @@ func TestInlineText(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// The task list opens on the developer's own tasks, marks merged MRs and important tasks.
+func TestTaskListMineImportantMerged(t *testing.T) {
+	ts, svc, _ := newServer(t)
+	gl := svc.GitLab.(*testutil.FakeGitLab)
+	gl.Issues[8] = testutil.IssuePayload(8)
+	gl.Issues[8]["assignees"] = []any{map[string]any{"username": "carol"}}
+	gl.Issues[9] = testutil.IssuePayload(9)
+	gl.Issues[9]["labels"] = []any{"HIGH"}
+	gl.IssueMRs = map[int64][]gitlab.LinkedMR{7: {{ProjectPath: "group/sub/project", IID: 42, Title: "MR 42", State: "merged", WebURL: "https://gitlab.example.com/x/-/merge_requests/42"}}}
+	for _, ref := range []string{"#7", "#8", "#9"} {
+		postJSON(t, ts.URL+"/api/issues", map[string]any{"url": ref})
+	}
+	code, out := postJSON(t, ts.URL+"/api/issues/local", map[string]any{"title": "Urgent", "important": true})
+	if code != 200 || out["important"] != true {
+		t.Fatalf("%d %v", code, out)
+	}
+	_, list := get(t, ts.URL+"/issues")
+	for want, n := range map[string]int{
+		`data-facet="mine" data-default="1"`: 1, `data-mine="0" data-important="0"`: 1, `data-mine="1" data-important="0"`: 1, `data-mine="1" data-important="1"`: 2,
+		"Сейчас assignee: carol": 1, "✓ MR !42 влит": 1, "❗ важная": 1, "Снять отметку «важная»": 1, "Отметить как важную": 3,
+	} {
+		if got := strings.Count(list, want); got != n {
+			t.Errorf("%d × %q, want %d", got, want, n)
+		}
+	}
+	if code, _ := postJSON(t, ts.URL+"/api/issues/4/important", map[string]any{"important": "0"}); code != 200 {
+		t.Fatal(code)
+	}
+	if _, card := get(t, ts.URL+"/-/issue/4"); strings.Contains(card, "❗ важная") || !strings.Contains(card, "Отметить как важную") {
+		t.Fatal("the mark is cleared")
+	}
+	if code, _ := postJSON(t, ts.URL+"/api/issues/99/important", map[string]any{"important": "1"}); code != 400 {
+		t.Fatal(code)
+	}
+}
+
+func TestMergedMRs(t *testing.T) {
+	mr := func(iid int64, state string) db.LinkedMR { return db.LinkedMR{IID: iid, State: state, WebURL: "u"} }
+	if mergedMRs(nil) != nil || mergedMRs([]db.LinkedMR{mr(1, "opened"), mr(2, "closed")}) != nil {
+		t.Fatal("nothing merged")
+	}
+	if b := mergedMRs([]db.LinkedMR{mr(1, "merged"), mr(2, "closed")}); b.Text != "MR !1 влит" || b.URL != "u" {
+		t.Fatalf("%+v", b)
+	}
+	if b := mergedMRs([]db.LinkedMR{mr(1, "merged"), mr(2, "opened"), mr(3, "merged")}); b.Text != "влито MR: 2 из 3" || b.URL != "" {
+		t.Fatalf("%+v", b)
+	}
+}

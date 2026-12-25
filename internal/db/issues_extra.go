@@ -89,6 +89,18 @@ func (d *DB) SetIssueLinks(id int64, mrs []LinkedMR, notes []IssueNote) error {
 	return err
 }
 
+// MarkIssueLinksSynced records that the links of a task were read from GitLab just now.
+func (d *DB) MarkIssueLinksSynced(id int64) error {
+	_, err := d.sql.Exec("UPDATE issues SET links_synced_at = ? WHERE id = ?", Now(), id)
+	return err
+}
+
+// SetIssueImportant marks a task as important or clears the mark.
+func (d *DB) SetIssueImportant(id int64, important bool) error {
+	_, err := d.sql.Exec("UPDATE issues SET important = ? WHERE id = ?", important, id)
+	return err
+}
+
 // IssueLinks returns the stored linked MRs and comments of a task.
 func (d *DB) IssueLinks(id int64) ([]LinkedMR, []IssueNote) {
 	var m, n string

@@ -218,6 +218,8 @@ func New(svc *app.Service, version string, runners []runner.Runner) (*Server, er
 		},
 		"keyLabels":     func(labels string) []config.LabelStyle { return keyLabels(svc.Settings.HighlightLabels, labels) },
 		"otherLabels":   func(labels string) string { return otherLabels(svc.Settings.HighlightLabels, labels) },
+		"importance":    func(issue db.Issue) importance { return importanceOf(svc.Settings.HighlightLabels, issue) },
+		"mergedMRs":     mergedMRs,
 		"labelSlugs":    func(labels string) string { return labelSlugs(svc.Settings.HighlightLabels, labels) },
 		"blobBase":      blobBase,
 		"fileLink":      fileLink,
@@ -480,6 +482,13 @@ func (s *Server) routes() {
 			return
 		}
 		out := map[string]any{"redirect": issuePath(issue.ID)}
+		if truthy(body["important"]) {
+			if err := s.svc.SetIssueImportant(issue.ID, true); err != nil {
+				s.result(w, nil, err)
+				return
+			}
+			out["important"] = true
+		}
 		if body["start"] == "1" {
 			// The task is there either way: a process that cannot start is told about, not lost with the text.
 			if _, err := s.svc.StartWorkflow(issue.ID, app.WorkflowOptions{Agent: body["runner"], SkipTest: body["skip_test"] == "1"}); err != nil {
@@ -491,6 +500,10 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/issues/{id}/edit", func(w http.ResponseWriter, r *http.Request) {
 		body := readBody(r)
 		s.result(w, nil, s.svc.EditLocalTask(pathID(r), body["title"], body["description"]))
+	})
+	s.mux.HandleFunc("POST /api/issues/{id}/important", func(w http.ResponseWriter, r *http.Request) {
+		important := truthy(readBody(r)["important"])
+		s.result(w, map[string]any{"important": important}, s.svc.SetIssueImportant(pathID(r), important))
 	})
 	s.mux.HandleFunc("POST /api/issues/sync", func(w http.ResponseWriter, r *http.Request) {
 		res, err := s.svc.SyncIssues()
@@ -1672,6 +1685,9 @@ func readBody(r *http.Request) map[string]string {
 	return out
 }
 
+// truthy reads a yes/no field of a request body: 1 / "1" / true.
+func truthy(value string) bool { return value == "1" || value == "true" }
+
 func pathID(r *http.Request) int64 {
 	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	return id
@@ -1834,7 +1850,7 @@ func kindTip(kind string) string {
 	case "sync-mrs":
 		return "Подтянуть открытые MR, где вы reviewer, assignee или автор, из текущего проекта. Ничего не запускается."
 	case "sync-issues":
-		return "Подтянуть открытые задачи, где вы assignee. Ничего не запускается."
+		return "Подтянуть открытые задачи, где вы assignee, и состояние остальных: на ком они сейчас, влиты ли их MR. Ничего не запускается."
 	case "add":
 		return "Загрузить из GitLab по ссылке и добавить в dashboard. Ничего не запускается."
 	case "bug":
@@ -1892,6 +1908,59 @@ func otherLabels(styles []config.LabelStyle, labels string) string {
 		}
 	}
 	return strings.Join(out, ", ")
+}
+
+// importance is why a task stands out in red: the developer's own mark, or a GitLab label highlighted in red
+// (HIGHLIGHT_LABELS, «high» by default), which already has its badge.
+type importance struct {
+	Marked bool
+	Label  string
+}
+
+// Any reports an important task, whatever made it one.
+func (i importance) Any() bool { return i.Marked || i.Label != "" }
+
+func importanceOf(styles []config.LabelStyle, issue db.Issue) importance {
+	out := importance{Marked: issue.Important}
+	for _, style := range keyLabels(styles, issue.Labels) {
+		if style.Color == "red" {
+			out.Label = style.Name
+			break
+		}
+	}
+	return out
+}
+
+// mergedBadge is the «MR влит» mark of a task in the list.
+type mergedBadge struct{ Text, Tip, URL string }
+
+// mergedMRs marks a task with merged MRs: which one, or how many of its MRs (closed ones do not count). nil = none.
+func mergedMRs(mrs []db.LinkedMR) *mergedBadge {
+	var merged []db.LinkedMR
+	total := 0
+	for _, m := range mrs {
+		if m.State == "merged" {
+			merged = append(merged, m)
+		}
+		if m.State != "closed" {
+			total++
+		}
+	}
+	if len(merged) == 0 {
+		return nil
+	}
+	if total == 1 {
+		return &mergedBadge{Text: fmt.Sprintf("MR !%d влит", merged[0].IID), Tip: merged[0].Title, URL: merged[0].WebURL}
+	}
+	var names []string
+	for _, m := range merged {
+		names = append(names, fmt.Sprintf("!%d %s", m.IID, m.Title))
+	}
+	out := &mergedBadge{Text: fmt.Sprintf("влито MR: %d из %d", len(merged), total), Tip: "Влиты: " + strings.Join(names, " · ")}
+	if len(merged) == 1 {
+		out.URL = merged[0].WebURL
+	}
+	return out
 }
 
 // labelSlugs is the space separated lower-case list of highlighted labels on an object (row filter attribute).

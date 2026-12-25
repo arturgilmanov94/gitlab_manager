@@ -518,6 +518,9 @@ func (s *Service) fetchMRPartial(ref gitlab.Ref, manual, freshThreads bool) (*db
 	}
 	mr, err := s.DB.UpsertMR(row)
 	s.assignMR(mr)
+	if err == nil {
+		s.noteLinkedMR(mr)
+	}
 	if err == nil && haveThreads {
 		s.storeDiscussions(mr, threads)
 	}
@@ -766,6 +769,7 @@ func issueFromPayload(payload map[string]any, ref gitlab.Ref) db.Issue {
 		State:           gitlab.Str(payload, "state"),
 		Labels:          gitlab.Labels(payload),
 		GitLabUpdatedAt: gitlab.Str(payload, "updated_at"),
+		Assignees:       strings.Join(gitlab.Usernames(payload, "assignees"), ","),
 	}
 }
 
@@ -796,7 +800,8 @@ func (s *Service) RefreshIssue(id int64) (*db.Issue, error) {
 	return s.fetchIssue(gitlab.Ref{Host: issue.GitLabHost, ProjectPath: issue.ProjectPath, IID: issue.IID})
 }
 
-// SyncIssues pulls open issues assigned to the current user (never two at once, like SyncMRs).
+// SyncIssues pulls open issues assigned to the current user (never two at once, like SyncMRs). Tasks reassigned to
+// somebody else are refreshed too and stay (they may have been added by hand): the list hides them behind «Мои».
 func (s *Service) SyncIssues() (SyncResult, error) {
 	s.issueSync.Lock()
 	defer s.issueSync.Unlock()
@@ -843,6 +848,7 @@ func (s *Service) SyncIssues() (SyncResult, error) {
 	result := SyncResult{Username: username, Project: firstOf(filter, "*")}
 	started := time.Now()
 	listed := map[string]bool{}
+	var open []*db.Issue // open tasks, whose linked MRs are brought up to date at the end
 	for _, item := range items {
 		itemHost, itemProject, ok := gitlab.ProjectPathOf(item, "#")
 		if !ok {
@@ -856,6 +862,7 @@ func (s *Service) SyncIssues() (SyncResult, error) {
 		if issue, err := s.DB.UpsertIssue(issueFromPayload(item, ref)); err == nil {
 			s.assignIssue(issue)
 			result.Synced++
+			open = append(open, issue)
 		}
 	}
 	// GitLab only lists open issues, so an issue that disappeared from the listing was closed, reassigned or
@@ -865,7 +872,10 @@ func (s *Service) SyncIssues() (SyncResult, error) {
 	known, _ := s.DB.ListIssues()
 	var stale []db.Issue
 	for _, item := range known {
-		if listed[issueKey(item.GitLabHost, item.ProjectPath, item.IID)] || item.Closed() || item.Local() { // local tasks are not GitLab's
+		if item.Local() && !item.Closed() { // nothing to read from GitLab but the MRs of its branch
+			open = append(open, &item.Issue)
+		}
+		if listed[issueKey(item.GitLabHost, item.ProjectPath, item.IID)] || item.Closed() || item.Local() {
 			continue
 		}
 		stale = append(stale, item.Issue)
@@ -893,14 +903,26 @@ func (s *Service) SyncIssues() (SyncResult, error) {
 			switch {
 			case !fresh.Closed():
 				result.Synced++
+				open = append(open, fresh)
 			case s.DB.CountRunsForIssue(fresh.ID) > 0:
 				result.Archived++
+				s.UpdateIssueStage(fresh.ID)
 			default:
 				if err := s.DB.DeleteIssue(fresh.ID); err == nil {
 					result.Pruned++
 				}
 			}
 		}(item)
+	}
+	wg.Wait()
+	for _, issue := range open {
+		wg.Add(1)
+		go func(issue *db.Issue) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			s.syncIssueLinks(issue)
+		}(issue)
 	}
 	wg.Wait()
 	result.Duration = time.Since(started)

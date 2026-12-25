@@ -393,7 +393,7 @@
     event.preventDefault();
     const f = event.target;
     const start = event.submitter && event.submitter.value === '1';
-    const data = await call('POST', '/api/issues/local', { project: f.project ? f.project.value : '', text: f.text.value, start: start ? '1' : '', skip_test: f.stand && !f.stand.checked ? '1' : '', runner: selectedRunner() }, event.submitter);
+    const data = await call('POST', '/api/issues/local', { project: f.project ? f.project.value : '', text: f.text.value, start: start ? '1' : '', skip_test: f.stand && !f.stand.checked ? '1' : '', important: f.important.checked ? '1' : '', runner: selectedRunner() }, event.submitter);
     if (data) { if (data.warning) flash(data.warning, false); go(data.redirect); }
     return false;
   };
@@ -670,6 +670,7 @@
 
   // ---- list filters: text input (input[data-filter="#table"]) plus facet chips (.filters[data-filter-target="#table"]).
   // Rows carry data-<facet> attributes (space separated values); a chip's data-value may list several values.
+  // A group's data-default applies until the developer picks something in it (an empty choice is a choice: «все»).
   // Facets persist per page in localStorage (survive restarts); the text query lives in sessionStorage (per tab).
   document.querySelectorAll('table.list[id]').forEach((table) => {
     const selector = '#' + table.id;
@@ -681,10 +682,15 @@
     try { state = JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch (e) { state = {}; }
     const rows = () => Array.from(table.querySelectorAll('tbody tr'));
     const emptyNote = table.parentElement.querySelector('.filter-empty');
-    const facetsActive = () => Object.values(state).some((v) => Array.isArray(v) && v.length);
-    const matches = (row) => Object.keys(state).every((facet) => {
-      const want = state[facet];
-      if (!Array.isArray(want) || !want.length) return true;
+    const defaults = {};
+    if (box) box.querySelectorAll('.fgroup[data-default]').forEach((group) => { defaults[group.dataset.facet] = [group.dataset.default]; });
+    const selectedIn = (facet) => (Array.isArray(state[facet]) ? state[facet] : defaults[facet] || []);
+    const facets = () => Object.keys(Object.assign({}, defaults, state));
+    const facetsActive = () => facets().some((facet) => selectedIn(facet).length);
+    const facetsChanged = () => facets().some((facet) => selectedIn(facet).join() !== (defaults[facet] || []).join());
+    const matches = (row) => facets().every((facet) => {
+      const want = selectedIn(facet);
+      if (!want.length) return true;
       const have = (row.dataset[facet] || '').split(/\s+/).filter(Boolean);
       return want.some((value) => String(value).split(/\s+/).some((v) => have.includes(v)));
     });
@@ -700,9 +706,9 @@
         const counter = box.querySelector('[data-filter-count]');
         if (counter) counter.textContent = (q || facetsActive()) ? `${shown} из ${rows().length}` : '';
         const reset = box.querySelector('[data-reset]');
-        if (reset) reset.hidden = !facetsActive();
+        if (reset) reset.hidden = !facetsChanged();
         box.querySelectorAll('.fgroup').forEach((group) => {
-          const selected = state[group.dataset.facet] || [];
+          const selected = selectedIn(group.dataset.facet);
           group.querySelectorAll('.fchip').forEach((chip) => chip.classList.toggle('on', selected.includes(chip.dataset.value)));
         });
       }
@@ -710,13 +716,14 @@
     };
     const save = () => { try { localStorage.setItem(key, JSON.stringify(state)); } catch (e) { /* ignore */ } };
     const reset = () => { state = {}; save(); apply(); };
+    const showAll = () => { state = {}; Object.keys(defaults).forEach((facet) => { state[facet] = []; }); save(); apply(); };
     if (box) {
       box.querySelectorAll('.fgroup').forEach((group) => {
         const facet = group.dataset.facet;
         const multi = group.dataset.multi === '1';
         group.querySelectorAll('.fchip').forEach((chip) => chip.addEventListener('click', () => {
           const value = chip.dataset.value;
-          const selected = state[facet] || [];
+          const selected = selectedIn(facet);
           if (selected.includes(value)) state[facet] = selected.filter((v) => v !== value);
           else state[facet] = multi ? selected.concat([value]) : [value];
           save();
@@ -726,7 +733,7 @@
       const resetButton = box.querySelector('[data-reset]');
       if (resetButton) resetButton.addEventListener('click', reset);
     }
-    if (emptyNote) emptyNote.querySelectorAll('[data-reset-link]').forEach((a) => a.addEventListener('click', (event) => { event.preventDefault(); if (input) { input.value = ''; try { sessionStorage.removeItem('filter:' + location.pathname); } catch (e) { /* ignore */ } } reset(); }));
+    if (emptyNote) emptyNote.querySelectorAll('[data-reset-link]').forEach((a) => a.addEventListener('click', (event) => { event.preventDefault(); if (input) { input.value = ''; try { sessionStorage.removeItem('filter:' + location.pathname); } catch (e) { /* ignore */ } } showAll(); }));
     if (input) {
       try { const saved = sessionStorage.getItem('filter:' + location.pathname); if (saved) input.value = saved; } catch (e) { /* ignore */ }
       input.addEventListener('input', () => { try { sessionStorage.setItem('filter:' + location.pathname, input.value); } catch (e) { /* ignore */ } apply(); });

@@ -3,7 +3,7 @@
   <div>
     <div class="crumbs"><a class="back tip" data-back href="/issues" data-tip="Назад к списку (Esc). Ведёт туда, откуда вы пришли: список задач с вашими фильтрами, сессии или обзор.">← Задачи</a> · {{.Issue.ProjectPath}}</div>
     <h1>{{if .Issue.Local}}<span class="ref">#{{.Issue.IID}}</span> <span class="badge tip" data-tip="Задача создана в dashboard, без issue в GitLab. Закрыть — стадия «Закрыта».">локальная</span>{{else}}<a class="ref" href="{{.Issue.WebURL}}" target="_blank" rel="noopener">#{{.Issue.IID}}</a>{{end}} {{refs .Issue.Title .Blob}}</h1>
-    <div class="meta">{{if not .Issue.Local}}<span>{{.Issue.Author}}</span><span class="sep"></span><span>{{.Issue.State}}</span>{{end}}{{if keyLabels .Issue.Labels}}<span class="sep"></span><span>{{template "labels" .Issue.Labels}}</span>{{end}}{{with otherLabels .Issue.Labels}}<span class="sep"></span><span>{{.}}</span>{{end}}{{if not .Issue.Local}}<span class="sep"></span>{{end}}<span>{{if .Issue.Local}}изменена{{else}}GitLab обновлена{{end}} {{when .Issue.GitLabUpdatedAt}}</span>
+    <div class="meta">{{if .Issue.Important}}<span>{{template "important"}}</span><span class="sep"></span>{{end}}{{if not .Issue.Local}}<span>{{.Issue.Author}}</span><span class="sep"></span><span>{{.Issue.State}}</span>{{end}}{{if keyLabels .Issue.Labels}}<span class="sep"></span><span>{{template "labels" .Issue.Labels}}</span>{{end}}{{with otherLabels .Issue.Labels}}<span class="sep"></span><span>{{.}}</span>{{end}}{{if not .Issue.Local}}<span class="sep"></span>{{end}}<span>{{if .Issue.Local}}изменена{{else}}GitLab обновлена{{end}} {{when .Issue.GitLabUpdatedAt}}</span>
       <span class="sep"></span><label class="stage-pick tip" data-tip="Стадия задачи. Считается сама по запускам и связанным MR; можно поставить вручную — тогда держится, пока не вернёте «авто».">стадия
         <select onchange="post('/api/issues/{{.Issue.ID}}/stage', {stage: this.value}, this).then(r => r && reload())">
           <option value="auto">{{if .Issue.StageManual}}авто{{else}}авто · {{stageLabel .Issue.Stage}}{{end}}</option>
@@ -43,6 +43,7 @@
           {{if ne $fs "done"}}<button class="item danger" onclick="processAction('{{.Issue.ID}}', 'cancel', this, {}, 'Отменить процесс? Ветка, workspace и история останутся.')">Отменить процесс</button><div class="divider"></div>{{end}}
         {{end}}
         {{if not .Issue.Local}}<button class="item tip" data-tip="{{kindTip "refresh"}}" onclick="post('/api/issues/{{.Issue.ID}}/refresh', {}, this).then(r => r && reload())">Обновить из GitLab</button>{{end}}
+        {{template "important-item" .Issue}}
         <a class="item" href="#history">История сессий</a>
         {{if not .Issue.Local}}<button class="item" onclick="copyText('{{.Issue.WebURL}}')">Скопировать ссылку на задачу</button>{{end}}
         <div class="divider"></div>

@@ -5,6 +5,7 @@
     <div class="inline">
       <button type="submit" name="start" value="1" class="btn btn-primary tip" data-tip="{{kindTip "process"}}">Создать и запустить</button>
       <button type="submit" name="start" value="" class="btn tip" data-tip="Задача без issue в GitLab: та же карточка и тот же процесс, запустить можно позже. Синхронизация её не удаляет.">Только создать</button>
+      <label class="small tip" data-tip="Задача выделится в списке красным. Отметку можно снять и поставить позже."><input type="checkbox" name="important"> важная</label>
       {{if .HasStand}}<label class="small tip" data-tip="Последний этап: решение заливается на ваш стенд и проверяется там."><input type="checkbox" name="stand" checked> проверить на стенде</label>{{end}}
       {{if gt (len .Base.Projects) 1}}<label class="small">Проект <select name="project">{{range .Base.Projects}}<option value="{{.ID}}"{{if eq .ID $.Base.Project}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>{{end}}
     </div>
@@ -14,6 +15,7 @@
   <div class="tb-left">
     <div class="tb-row">
       <button class="btn tip" data-tip="{{kindTip "sync-issues"}}" onclick="post('/api/issues/sync', {}, this).then(r => r && (flash('Синхронизировано ' + r.synced + ' задач для @' + r.username + (r.archived ? ', закрытых скрыто: ' + r.archived : '') + (r.pruned ? ', убрано: ' + r.pruned : '') + ' · ' + r.seconds + ' с', true), reload()))">Синхронизировать с GitLab</button>
+      {{if .Base.AutoSyncSec}}<span class="small muted">и само каждые {{.Base.AutoSyncSec}} с</span>{{end}}
     </div>
     <form class="inline tb-row" onsubmit="return addRef(event, '/api/issues')">
       <input type="text" name="ref" placeholder="Ссылка на задачу или #123" size="30" required>
@@ -21,7 +23,7 @@
     </form>
     <div class="tb-row tb-filter-row">
       <input type="text" data-filter="#issues-table" placeholder="Фильтр: номер, название, метки…" size="30">
-      {{if .Issues}}{{template "filters" (dict "Target" "#issues-table" "Source" true "Labels" .Base.Labels)}}{{end}}
+      {{if .Issues}}{{template "filters" (dict "Target" "#issues-table" "Assigned" true "Source" true "Labels" .Base.Labels)}}{{end}}
     </div>
   </div>
   <div class="tb-agent">
@@ -41,11 +43,12 @@
   {{$flow := index $.Flows .ID}}{{$led := and $flow.ID (ne $flow.State "cancelled") (not .StageManual) (not (eq .Stage "merged" "done")) (not (and (eq $flow.State "done") (eq .Stage "review")))}}
   {{$busy := and .Last (or (eq .Last.Status "running") (eq .Last.Status "queued") (eq .Last.Status "waiting"))}}
   {{$waiting := and .Last (eq .Last.Status "waiting")}}
-  <tr data-source="{{if .Local}}local{{else}}gitlab{{end}}" data-labels="{{labelSlugs .Labels}}">
+  {{$mine := .AssignedTo $.Base.Username}}{{$imp := importance .Issue}}
+  <tr data-source="{{if .Local}}local{{else}}gitlab{{end}}" data-mine="{{if $mine}}1{{else}}0{{end}}" data-important="{{if $imp.Any}}1{{else}}0{{end}}" data-labels="{{labelSlugs .Labels}}">
     <td class="nowrap ref-cell"><a class="ref" href="{{issuePath .ID}}">#{{.IID}}</a><div class="muted small">{{if .Local}}<span class="badge tip" data-tip="Задача создана в dashboard, без issue в GitLab">локальная</span>{{else}}{{.ProjectPath}}{{end}}</div>{{$pid := .ProjectID}}{{with $.Base.ProjectNames}}{{with index . $pid}}<span class="badge badge-project">{{.}}</span>{{end}}{{end}}</td>
     <td class="title-cell">
       <a class="title" href="{{issuePath .ID}}">{{.Title}}</a>
-      <div class="sub">{{.Author}}{{template "labels" .Labels}}{{if and .ContextRunID (not $busy)}}<a class="badge badge-ctx tip" href="{{issuePath .ID}}#context-picker" data-tip="У агента есть сессия с контекстом этой задачи (запуск #{{.ContextRunID}}). На странице задачи её можно продолжить вместо нового чата.">контекст #{{.ContextRunID}}</a>{{end}} · обновлена {{when .GitLabUpdatedAt}}{{with otherLabels .Labels}} · <span class="muted">{{.}}</span>{{end}}</div>
+      <div class="sub">{{if $imp.Marked}}{{template "important"}}{{end}}{{with mergedMRs .MRs}}{{if .URL}}<a class="badge badge-success tip" href="{{.URL}}" target="_blank" rel="noopener" data-tip="{{.Tip}}">✓ {{.Text}}</a>{{else}}<span class="badge badge-success tip" data-tip="{{.Tip}}">✓ {{.Text}}</span>{{end}}{{end}}{{if not $mine}}<span class="badge tip" data-tip="{{if .Assignees}}Сейчас assignee: {{.Assignees}}{{else}}В GitLab никто не назначен{{end}}">не на мне</span>{{end}}{{.Author}}{{template "labels" .Labels}}{{if and .ContextRunID (not $busy)}}<a class="badge badge-ctx tip" href="{{issuePath .ID}}#context-picker" data-tip="У агента есть сессия с контекстом этой задачи (запуск #{{.ContextRunID}}). На странице задачи её можно продолжить вместо нового чата.">контекст #{{.ContextRunID}}</a>{{end}} · обновлена {{when .GitLabUpdatedAt}}{{with otherLabels .Labels}} · <span class="muted">{{.}}</span>{{end}}</div>
     </td>
     <td data-label="Состояние">
       <div class="state-stack" data-ai-state>
@@ -95,6 +98,7 @@
               <a class="item" href="{{issuePath .ID}}#launch">Запустить с указаниями…<span class="sub">что учесть, ветка, стенд</span></a>
               <div class="divider"></div>
             {{end}}
+            {{template "important-item" .Issue}}
             {{if not .Local}}<a class="item ext" href="{{.WebURL}}" target="_blank" rel="noopener">GitLab</a>{{end}}
             <a class="item" href="{{issuePath .ID}}#history">История сессий</a>
             <div class="divider"></div>

@@ -2,9 +2,16 @@
 {{define "labels"}}{{range keyLabels .}}<span class="badge label label-{{.Color}} tip" data-tip="Метка GitLab «{{.Name}}»">{{.Name}}</span>{{end}}{{end}}
 
 {{/* Filter chips for a list. . is a dict: Target (table selector), Labels (highlight styles), and optional
-     Source/Mine/Draft/AI/Status booleans switching facet groups on. State is kept in localStorage per page. */}}
+     Assigned/Source/Mine/Draft/AI/Status booleans switching facet groups on. State is kept in localStorage per page;
+     data-default is what a group filters by until the developer picks something else. */}}
 {{define "filters"}}
 <div class="filters" data-filter-target="{{.Target}}">
+  {{if .Assigned}}<div class="fgroup" data-facet="mine" data-default="1">
+    <button type="button" class="fchip tip" data-value="1" data-tip="Задачи GitLab, где вы сейчас assignee, и локальные. Включено по умолчанию; нажмите ещё раз, чтобы видеть все.">Мои</button><button type="button" class="fchip tip" data-value="0" data-tip="Задачи, где вы больше не assignee или которые добавлены по ссылке">Не на мне</button>
+  </div>
+  <div class="fgroup" data-facet="important">
+    <button type="button" class="fchip label-red tip" data-value="1" data-tip="Отмеченные вами как важные и задачи с красной меткой GitLab">Важные</button>
+  </div>{{end}}
   {{if .Source}}<div class="fgroup" data-facet="source">
     <button type="button" class="fchip tip" data-value="gitlab" data-tip="Задачи из GitLab">GitLab</button><button type="button" class="fchip tip" data-value="local" data-tip="Ваши задачи, созданные в dashboard без issue в GitLab">Локальные</button>
   </div>{{end}}
@@ -30,3 +37,7 @@
   <span class="small muted" data-filter-count></span>
 </div>
 {{end}}
+
+{{/* The developer's «важная» mark and the menu item that sets or clears it; . of the item is the task. */}}
+{{define "important"}}<span class="badge badge-danger tip" data-tip="Вы отметили задачу как важную">❗ важная</span>{{end}}
+{{define "important-item"}}<button class="item" onclick="post('/api/issues/{{.ID}}/important', {important: {{if .Important}}'0'{{else}}'1'{{end}}}, this).then(r => r && reload())">{{if .Important}}Снять отметку «важная»{{else}}Отметить как важную{{end}}</button>{{end}}

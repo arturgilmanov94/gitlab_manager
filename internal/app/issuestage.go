@@ -3,6 +3,7 @@ package app
 import (
 	"strconv"
 	"strings"
+	"time"
 
 	"mr-review/internal/db"
 	"mr-review/internal/gitlab"
@@ -13,8 +14,60 @@ import (
 
 // refreshLocalLinks stores the dashboard's MRs on a local task's branch (a local task has no GitLab links).
 func (s *Service) refreshLocalLinks(issue *db.Issue) {
-	_, notes := s.DB.IssueLinks(issue.ID)
-	_ = s.DB.SetIssueLinks(issue.ID, s.branchMRs(issue, nil), notes)
+	old, notes := s.DB.IssueLinks(issue.ID)
+	_ = s.DB.SetIssueLinks(issue.ID, s.keepBranchMRs(s.branchMRs(issue, nil), old), notes)
+}
+
+// keepBranchMRs adds the MRs once found by the task's branch that are gone from the dashboard: a merged MR without
+// runs leaves it, the task still has to say that it was merged.
+func (s *Service) keepBranchMRs(mrs, old []db.LinkedMR) []db.LinkedMR {
+	for _, o := range old {
+		known := false
+		for _, m := range mrs {
+			known = known || (m.ProjectPath == o.ProjectPath && m.IID == o.IID)
+		}
+		if o.Via != "branch" || known {
+			continue
+		}
+		if mr, _ := s.DB.FindMR(o.Host, o.ProjectPath, o.IID); mr != nil {
+			continue // still here, but no longer on the task's branch
+		}
+		o.MRID = 0
+		mrs = append(mrs, o)
+	}
+	return mrs
+}
+
+// issueLinksMaxAge is how long a background sync trusts the linked MRs and comments of a task that did not change in
+// GitLab: merging a linked MR does not touch the task. MRs of the dashboard report their state at once (noteLinkedMR).
+const issueLinksMaxAge = 5 * time.Minute
+
+// syncIssueLinks is the part of a background sync that keeps the linked MRs and the stage of an open task current.
+func (s *Service) syncIssueLinks(issue *db.Issue) {
+	if issue.Local() {
+		s.refreshLocalLinks(issue)
+	} else if at, err := time.Parse(time.RFC3339, issue.LinksSyncedAt); err != nil || time.Since(at) > issueLinksMaxAge {
+		s.refreshIssueLinks(issue, gitlab.Ref{Host: issue.GitLabHost, ProjectPath: issue.ProjectPath, IID: issue.IID})
+	}
+	s.UpdateIssueStage(issue.ID)
+}
+
+// noteLinkedMR passes the state of a freshly read MR on to the tasks it is linked to, so «MR влит» does not wait for
+// the links to be read again.
+func (s *Service) noteLinkedMR(mr *db.MergeRequest) {
+	for _, issue := range s.IssuesOfMR(mr) {
+		mrs, notes := s.DB.IssueLinks(issue.ID)
+		changed := false
+		for i := range mrs {
+			if mrs[i].ProjectPath == mr.ProjectPath && mrs[i].IID == mr.IID && mrs[i].State != mr.State {
+				mrs[i].State, changed = mr.State, true
+			}
+		}
+		if changed {
+			_ = s.DB.SetIssueLinks(issue.ID, mrs, notes)
+			s.UpdateIssueStage(issue.ID)
+		}
+	}
 }
 
 // branchMRs are the dashboard's MRs opened from the task's branch that are not in seen.
@@ -69,8 +122,11 @@ func (s *Service) refreshIssueLinks(issue *db.Issue, ref gitlab.Ref) {
 		mrs = append(mrs, row)
 	}
 	// MRs of the dashboard opened from the task's branch, even when nobody linked them in GitLab.
-	mrs = append(mrs, s.branchMRs(issue, seen)...)
+	mrs = s.keepBranchMRs(append(mrs, s.branchMRs(issue, seen)...), oldMRs)
 	_ = s.DB.SetIssueLinks(issue.ID, mrs, stored)
+	if err == nil {
+		_ = s.DB.MarkIssueLinksSynced(issue.ID)
+	}
 }
 
 // UpdateIssueStage recomputes and stores the stage of a task (a stage set by hand stays).
@@ -165,6 +221,14 @@ func (s *Service) SetIssueStage(issueID int64, stage string) error {
 		return userErr("неизвестная стадия %q", stage)
 	}
 	return s.DB.SetIssueStageManual(issueID, stage, true)
+}
+
+// SetIssueImportant marks a task as important (it stands out in the list) or clears the mark.
+func (s *Service) SetIssueImportant(issueID int64, important bool) error {
+	if issue, _ := s.DB.GetIssue(issueID); issue == nil {
+		return userErr("задача #%d не найдена", issueID)
+	}
+	return s.DB.SetIssueImportant(issueID, important)
 }
 
 // stageAfterRun refreshes the stage of the run's task when a run stops.

@@ -454,6 +454,26 @@ type Issue struct {
 	ProjectID       int64  // project (repository) the task is worked in
 	Stage           string // stored stage (see IssueStages); "" = not computed yet
 	StageManual     bool   // the developer set the stage by hand
+	Assignees       string // GitLab usernames, comma separated; AssigneesUnknown = not read since the column exists
+	Important       bool   // the developer marked the task as important
+	LinksSyncedAt   string // when the linked MRs and comments were last read from GitLab; "" = read them on the next sync
+}
+
+// AssigneesUnknown is stored for a task whose assignees have not been read from GitLab yet.
+const AssigneesUnknown = "?"
+
+// AssignedTo reports whether the task is username's: a local one always is, a GitLab one while they are an assignee.
+// What cannot be told (no username, assignees not read yet) counts as theirs, so that no work gets hidden.
+func (i Issue) AssignedTo(username string) bool {
+	if i.Local() || username == "" || i.Assignees == AssigneesUnknown {
+		return true
+	}
+	for _, a := range strings.Split(i.Assignees, ",") {
+		if a == username {
+			return true
+		}
+	}
+	return false
 }
 
 // LocalHost marks a task created in the dashboard, without a GitLab issue (G2).
@@ -480,27 +500,28 @@ func (i Issue) Closed() bool {
 	return i.State != "" && i.State != "opened"
 }
 
-const issueColumns = "id, gitlab_host, project_path, iid, web_url, title, description, author, state, labels, gitlab_updated_at, synced_at, added_at, agent_notes, project_id, stage, stage_manual"
+const issueColumns = "id, gitlab_host, project_path, iid, web_url, title, description, author, state, labels, gitlab_updated_at, synced_at, added_at, agent_notes, project_id, stage, stage_manual, assignees, important, links_synced_at"
 
 func scanIssue(s scanner) (*Issue, error) {
 	var i Issue
-	err := s.Scan(&i.ID, &i.GitLabHost, &i.ProjectPath, &i.IID, &i.WebURL, &i.Title, &i.Description, &i.Author, &i.State, &i.Labels, &i.GitLabUpdatedAt, &i.SyncedAt, &i.AddedAt, &i.AgentNotes, (*intOrNull)(&i.ProjectID), &i.Stage, &i.StageManual)
+	err := s.Scan(&i.ID, &i.GitLabHost, &i.ProjectPath, &i.IID, &i.WebURL, &i.Title, &i.Description, &i.Author, &i.State, &i.Labels, &i.GitLabUpdatedAt, &i.SyncedAt, &i.AddedAt, &i.AgentNotes, (*intOrNull)(&i.ProjectID), &i.Stage, &i.StageManual, &i.Assignees, &i.Important, &i.LinksSyncedAt)
 	if err != nil {
 		return nil, err
 	}
 	return &i, nil
 }
 
-// UpsertIssue inserts or refreshes an issue.
+// UpsertIssue inserts or refreshes an issue. A new update time in GitLab makes its links due for a re-read.
 func (d *DB) UpsertIssue(i Issue) (*Issue, error) {
 	now := Now()
 	_, err := d.sql.Exec(`
-		INSERT INTO issues (gitlab_host, project_path, iid, web_url, title, description, author, state, labels, gitlab_updated_at, synced_at, added_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO issues (gitlab_host, project_path, iid, web_url, title, description, author, state, labels, gitlab_updated_at, synced_at, added_at, assignees)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (gitlab_host, project_path, iid) DO UPDATE SET
-			web_url = excluded.web_url, title = excluded.title, description = excluded.description, author = excluded.author,
+			links_synced_at = CASE WHEN issues.gitlab_updated_at = excluded.gitlab_updated_at THEN issues.links_synced_at ELSE '' END,
+			assignees = excluded.assignees, web_url = excluded.web_url, title = excluded.title, description = excluded.description, author = excluded.author,
 			state = excluded.state, labels = excluded.labels, gitlab_updated_at = excluded.gitlab_updated_at, synced_at = excluded.synced_at`,
-		i.GitLabHost, i.ProjectPath, i.IID, i.WebURL, i.Title, i.Description, i.Author, i.State, i.Labels, i.GitLabUpdatedAt, now, now)
+		i.GitLabHost, i.ProjectPath, i.IID, i.WebURL, i.Title, i.Description, i.Author, i.State, i.Labels, i.GitLabUpdatedAt, now, now, i.Assignees)
 	if err != nil {
 		return nil, err
 	}
@@ -553,6 +574,7 @@ type IssueListItem struct {
 	Issue
 	Last         *LastRun
 	ContextRunID int64 // newest finished run with an agent session that can be continued (0 = none)
+	MRs          []LinkedMR
 }
 
 // ListIssues returns all issues with their latest run.
@@ -560,7 +582,7 @@ func (d *DB) ListIssues() ([]IssueListItem, error) {
 	rows, err := d.sql.Query(`
 		SELECT ` + prefixed(issueColumns, "i.") + `,
 		       r.id, r.kind, r.status, r.verdict, r.head_sha, r.runner, r.model, r.finished_at, r.created_at, r.session_id,
-		       COALESCE(` + fmt.Sprintf(contextRunSQL, "issue_id", "i") + `, 0)
+		       COALESCE(` + fmt.Sprintf(contextRunSQL, "issue_id", "i") + `, 0), i.related_mrs
 		FROM issues i
 		LEFT JOIN runs r ON r.id = (SELECT id FROM runs WHERE issue_id = i.id AND kind != 'ask' ORDER BY id DESC LIMIT 1)
 		ORDER BY CASE WHEN i.gitlab_updated_at = '' THEN i.added_at ELSE i.gitlab_updated_at END DESC, i.id DESC`)
@@ -571,12 +593,14 @@ func (d *DB) ListIssues() ([]IssueListItem, error) {
 	var out []IssueListItem
 	for rows.Next() {
 		var item IssueListItem
+		var links string
 		var id sql.NullInt64
 		var kind, status, verdict, sha, runner, model, finished, created, session sql.NullString
-		if err := rows.Scan(&item.ID, &item.GitLabHost, &item.ProjectPath, &item.IID, &item.WebURL, &item.Title, &item.Description, &item.Author, &item.State, &item.Labels, &item.GitLabUpdatedAt, &item.SyncedAt, &item.AddedAt, &item.AgentNotes, (*intOrNull)(&item.ProjectID), &item.Stage, &item.StageManual,
-			&id, &kind, &status, &verdict, &sha, &runner, &model, &finished, &created, &session, &item.ContextRunID); err != nil {
+		if err := rows.Scan(&item.ID, &item.GitLabHost, &item.ProjectPath, &item.IID, &item.WebURL, &item.Title, &item.Description, &item.Author, &item.State, &item.Labels, &item.GitLabUpdatedAt, &item.SyncedAt, &item.AddedAt, &item.AgentNotes, (*intOrNull)(&item.ProjectID), &item.Stage, &item.StageManual, &item.Assignees, &item.Important, &item.LinksSyncedAt,
+			&id, &kind, &status, &verdict, &sha, &runner, &model, &finished, &created, &session, &item.ContextRunID, &links); err != nil {
 			return nil, err
 		}
+		_ = json.Unmarshal([]byte(links), &item.MRs)
 		if id.Valid {
 			item.Last = &LastRun{ID: id.Int64, Kind: kind.String, Status: status.String, Verdict: verdict.String, HeadSHA: sha.String, Runner: runner.String, Model: model.String, FinishedAt: finished.String, CreatedAt: created.String, SessionID: session.String}
 		}
@@ -1090,8 +1114,8 @@ func (d *DB) DataFingerprint(mrID int64) string {
 		issues = d.discussionsFingerprint(mrID) // the slot is free for one MR: its live threads
 	} else {
 		_ = d.sql.QueryRow("SELECT COALESCE(group_concat(x, '|'), '') FROM (SELECT " + mrRow + " AS x FROM merge_requests ORDER BY id)").Scan(&mrs)
-		_ = d.sql.QueryRow(`SELECT COALESCE(group_concat(x, '|'), '') FROM (SELECT id || ':' || state || ':' || gitlab_updated_at || ':' || labels || ':' || title AS x
-			FROM issues ORDER BY id)`).Scan(&issues)
+		_ = d.sql.QueryRow(`SELECT COALESCE(group_concat(x, '|'), '') FROM (SELECT id || ':' || state || ':' || gitlab_updated_at || ':' || labels || ':' || title || ':' ||
+			assignees || ':' || important || ':' || stage || ':' || related_mrs AS x FROM issues ORDER BY id)`).Scan(&issues)
 		var flows string
 		_ = d.sql.QueryRow("SELECT COALESCE(group_concat(id || ':' || status || ':' || stage || ':' || updated_at, '|'), '') FROM workflows").Scan(&flows)
 		issues += "\x00" + flows

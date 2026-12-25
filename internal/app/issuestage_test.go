@@ -93,3 +93,81 @@ func TestIssueLinksAndComments(t *testing.T) {
 		}
 	}
 }
+
+// A background sync notices what happens to a task without touching it: it is reassigned, its MR gets merged.
+func TestSyncTracksAssigneeAndMergedMR(t *testing.T) {
+	svc, gl, _ := newService(t)
+	gl.MRs[42]["state"] = "opened"
+	mr, _ := svc.AddMR("!42")
+	gl.IssueMRs = map[int64][]gitlab.LinkedMR{7: {{ProjectPath: "group/sub/project", IID: 42, Title: "MR 42", State: "opened", Closes: true}}}
+	if _, err := svc.SyncIssues(); err != nil {
+		t.Fatal(err)
+	}
+	task := func() db.IssueListItem {
+		list, _ := svc.DB.ListIssues()
+		if len(list) != 1 {
+			t.Fatalf("%+v", list)
+		}
+		return list[0]
+	}
+	got := task()
+	if !got.AssignedTo("alice") || got.AssignedTo("bob") || got.Stage != "review" || len(got.MRs) != 1 || got.LinksSyncedAt == "" {
+		t.Fatalf("%+v", got)
+	}
+
+	// An MR of the dashboard passes its state on at once, before the links are due again.
+	version := svc.DataVersion(0)
+	gl.MRs[42]["state"] = "merged"
+	if _, err := svc.RefreshMR(mr.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got = task(); got.Stage != "merged" || got.MRs[0].State != "merged" {
+		t.Fatalf("%+v", got)
+	}
+	if svc.DataVersion(0) == version {
+		t.Fatal("open pages must notice the merge")
+	}
+
+	// Fresh links are not read again; a task changed in GitLab has them read on the next sync.
+	gl.IssueMRs[7] = append(gl.IssueMRs[7], gitlab.LinkedMR{ProjectPath: "group/other", IID: 5, Title: "Second", State: "opened"})
+	svc.SyncIssues()
+	if got = task(); len(got.MRs) != 1 {
+		t.Fatalf("links are fresh: %+v", got.MRs)
+	}
+	gl.Issues[7]["updated_at"] = "2026-09-02T10:00:00+03:00"
+	gl.Issues[7]["assignees"] = []any{map[string]any{"username": "carol"}}
+	gl.IssueMRs[7][0].State = "merged"
+	svc.SyncIssues()
+	if got = task(); len(got.MRs) != 2 || got.Stage != "review" || got.AssignedTo("alice") || got.Assignees != "carol" {
+		t.Fatalf("%+v", got)
+	}
+	if err := svc.SetIssueImportant(got.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	svc.SyncIssues()
+	if !task().Important {
+		t.Fatal("a sync keeps the mark")
+	}
+}
+
+// The merged MR of a local task's branch leaves the dashboard; the task still knows it was merged.
+func TestLocalTaskKeepsMergedMR(t *testing.T) {
+	svc, gl, _ := newService(t)
+	task, _ := svc.CreateLocalTask(0, "Export", "")
+	gl.MRs[42]["source_branch"] = task.Ref()
+	mr, _ := svc.AddMR("!42")
+	svc.SyncIssues()
+	if got, _ := svc.DB.GetIssue(task.ID); got.Stage != "review" || !got.AssignedTo("anyone") {
+		t.Fatalf("%+v", got)
+	}
+	gl.MRs[42]["state"] = "merged"
+	svc.RefreshMR(mr.ID)
+	if err := svc.DB.DeleteMR(mr.ID); err != nil {
+		t.Fatal(err)
+	}
+	svc.SyncIssues()
+	mrs, _ := svc.DB.IssueLinks(task.ID)
+	if got, _ := svc.DB.GetIssue(task.ID); got.Stage != "merged" || len(mrs) != 1 || mrs[0].MRID != 0 {
+		t.Fatalf("%+v %+v", got, mrs)
+	}
+}
